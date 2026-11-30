@@ -5,6 +5,8 @@ description: Install, check, update or remove Intel® Agent Toolkit with Toolkit
 
 # Install Intel® Agent Toolkit
 
+This file is a summary. The exact steps, commands and fixes are in the `references/` file that each table row points to: open that file before you answer.
+
 Intel® Agent Toolkit is not installed from this repository. Toolkit Manager (`intel/toolkit-manager`) clones it into `ext/enterprise.agent-toolkit/` and installs it with the layers below it. All commands run from the Toolkit Manager root. See `AGENTS.md` to find the root, the environment and the track.
 
 Ask before running anything that changes the host or cluster. Steps that need a terminal or a sudo password are the user's to run.

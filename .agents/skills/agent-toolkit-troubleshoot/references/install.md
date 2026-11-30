@@ -9,8 +9,8 @@ The newest file in `env/<env>/logs/` is the last run: `<action>-<target>-<timest
 ```bash
 log=$(ls -t env/<env>/logs/*.log | head -1)
 sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -n -A4 'PLAY RECAP' | tail -20      # which pass failed
-# real errors only: fatal lines not followed by "...ignoring", with the 8 lines after each
-sed 's/\x1b\[[0-9;]*m//g' "$log" | awk '{l[NR]=$0} END{for(i=1;i<=NR;i++) if(l[i]~/fatal:/ && l[i+1]!~/ignoring/ && l[i+2]!~/ignoring/) {for(j=i-2;j<=i+8&&j<=NR;j++) if(j>0) print j": "l[j]; print "--"}}' | tail -60
+# real errors only: fatal lines with no "...ignoring" in the next 6 lines, with the 8 lines after each
+sed 's/\x1b\[[0-9;]*m//g' "$log" | awk '{l[NR]=$0} END{for(i=1;i<=NR;i++) if(l[i]~/fatal:/) {ign=0; for(k=1;k<=6;k++) if(l[i+k]~/^\.\.\.ignoring/) ign=1; if(ign) continue; for(j=i-2;j<=i+8&&j<=NR;j++) if(j>0) print j": "l[j]; print "--"}}' | tail -60
 ```
 
 - A `fatal:` followed by `...ignoring` is harmless. Kubespray probes things on a fresh install (`etcd --version`, `calicoctl.sh get ...`).

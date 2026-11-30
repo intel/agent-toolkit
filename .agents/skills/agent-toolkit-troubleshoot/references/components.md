@@ -23,8 +23,8 @@ Install output lines like `FAILED - RETRYING: ... Wait for ... (N retries left)`
 - **Check:** `ls -l /tmp/agent-sandbox-router-*` (an old date means a stale copy).
 - **Fix:** delete those files, then `install agent_sandbox --only` **(changes the cluster)**.
 
-### SBX-4 SDK `TimeoutError("Could not resolve sandbox name from claim ... within 180 seconds.")`, `SandboxWarmPoolNotFoundError`, or 403 `... in the namespace "default"`
-- **Why:** the SDK looked in the wrong namespace (its default is `"default"`), the warm pool name is wrong, or the pool has no ready pods. The 403 in `default` is a namespace mistake, not missing RBAC. (`Sandbox resolution exceeded the ready timeout.` is rarer: the claim resolved but the sandbox did not become ready in time; see SBX-1.)
+### SBX-4 SDK `SandboxWarmPoolNotFoundError("SandboxWarmPool requested does not exist: ...")`, `TimeoutError("Could not resolve claim readiness from claim ... within 180 seconds.")`, or 403 `... in the namespace "default"`
+- **Why:** the SDK looked in the wrong namespace (its default is `"default"`), the warm pool name is wrong, or the pool has no ready pods. The 403 in `default` is a namespace mistake, not missing RBAC. The `TimeoutError` means no sandbox became ready in time; see SBX-1.
 - **Check:** `kubectl get sandboxwarmpool -n agent-sandbox-system`; `kubectl get sandboxclaim -A`.
 - **Fix:** pass `namespace="agent-sandbox-system"` and `warmpool="python-pool"` (or `"kata-pool"`).
 

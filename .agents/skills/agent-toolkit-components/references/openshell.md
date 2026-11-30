@@ -17,7 +17,7 @@ Side effect: with OpenShell on and Istio present, LiteLLM accepts connections fr
 | Sandbox pods | Namespace `openshell-sandboxes` |
 | CLI installed by the installer | `~/.cache/eat/openshell-cli-v<version>/openshell` on the installer host, for the installing user |
 
-Access model (default): single admin, and the client certificate is the only check. The gateway Service is ClusterIP, but no NetworkPolicy guards it and `openshell-system` is not in the mesh, so any pod in the cluster can reach `openshell.openshell-system:8080`, not only a port-forward. Whoever holds the certificate is the admin: anyone who can read `openshell-client-tls` in either namespace, or get into a sandbox pod in `openshell-sandboxes` (they mount it). OIDC (`openshell_oidc_issuer`) exists but is not validated.
+Access model (default): single admin, and the client certificate is the only check. The gateway Service is ClusterIP, but no NetworkPolicy guards it and `openshell-system` is not in the mesh, so any pod in the cluster can reach `openshell.openshell-system:8080`, not only a port-forward. Whoever holds the certificate is the admin: anyone who can read `openshell-client-tls` in either namespace, or get into a sandbox's supervisor pod in `openshell-sandboxes` (`os-supervisor-*`, which mounts it; on 0.0.116 the sandbox pod itself). OIDC (`openshell_oidc_issuer`) exists but is not validated.
 
 ## Connect the CLI
 
@@ -37,7 +37,7 @@ openshell provider list          # expect: genai-gateway  eat-genai-gateway
 ## Run an agent in a sandbox **(changes the cluster)**
 
 ```bash
-openshell sandbox create --name demo --provider genai-gateway --detach \
+openshell sandbox create --name demo --provider genai-gateway --detach --from python:3.12-slim \
   --env OPENAI_BASE_URL=http://litellm.litellm.svc.cluster.local:4000/v1
 openshell logs demo --source sandbox | grep DENIED     # what the policy blocked
 ```
@@ -57,11 +57,11 @@ Matching uses the **resolved** path: a venv's python resolves to its base interp
 
 - Error `policy_denied` or `binary ... not allowed in policy '_provider_genai_gateway'`: inside the sandbox, find the real path (`readlink -f "$(command -v node)"`), add it to `binaries`, then re-run `./toolkit_manager.sh install openshell --only` from the Toolkit Manager root **(changes the cluster)**. The profile is updated in place.
 - OpenShell 0.0.116 only: a placeholder in a request **body** (not a header) fails with `credential_injection_failed`.
-- The default sandbox image is the community `base:latest`, which can change binary paths. Pin an image (`--from <image>`) for repeatable runs.
+- Always pass `--from <image>`: without it, 0.1.6 uses `nvcr.io/nvidia/base/ubuntu:24.04`, which has none of the binaries above, so nothing in it can call LiteLLM. (0.0.116 used the community `base:latest`, which can change binary paths.)
 
 ## Things to know
 
-- `kubectl exec` into a sandbox pod bypasses every policy and reaches the mounted admin certificate. Restrict `pods/exec`, and `get`/`list` on Secrets (the certificate is there too), in `openshell-sandboxes`.
+- `kubectl exec` into a supervisor pod (`os-supervisor-*`; on 0.0.116 the sandbox pod) bypasses every policy and reaches the mounted admin certificate. Restrict `pods/exec`, and `get`/`list` on Secrets (the certificate is there too), in `openshell-sandboxes`.
 - OpenShell 0.0.116 only: policy decisions are written inside the pod. Fluent Bit and Loki do not collect them; use `openshell logs`.
 - Reinstalling OpenShell issues new client certificates (old CLI configs stop working), a new LiteLLM key and a new provider.
 - If someone revokes the `openshell-sandboxes` key in LiteLLM while the Secret still exists, the installer does not mint a new one. Fix **(changes the cluster)**: `openshell provider delete genai-gateway`, `kubectl delete secret openshell-genai-key -n openshell-system`, then `./toolkit_manager.sh install openshell --only`.
