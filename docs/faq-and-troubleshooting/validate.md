@@ -8,7 +8,7 @@ Run both from the Toolkit Manager checkout, after `./toolkit_manager.sh init age
 
 | Check | When | Command | Output |
 |---|---|---|---|
-| Preflight | At the start of `./toolkit_manager.sh install`. You can also run it on its own | `ext/enterprise.agent-toolkit/playbooks/preflight-check.yml` | `env/local/logs/health-report-latest.json`, `.html`, and `.txt`. The `.txt` summary is also printed |
+| Preflight | At the start of `./toolkit_manager.sh install`. You can also run it on its own | `ext/agent-toolkit/playbooks/preflight-check.yml` | `env/local/logs/health-report-latest.json`, `.html`, and `.txt`. The `.txt` summary is also printed |
 | Validate | After the install | `./toolkit_manager.sh validate <layer>` | Per-component checks in the run output. A failure stops the run and prints the reason |
 
 Components that are not enabled are skipped. They are not reported as failures.
@@ -45,7 +45,7 @@ From the Toolkit Manager checkout, after `init agent-toolkit`. For several nodes
 ```bash
 export HF_TOKEN=<token>   # optional: also checks the token for gated models
 .venv/bin/ansible-playbook -i env/local/inventory/hosts.yaml \
-  ext/enterprise.agent-toolkit/playbooks/preflight-check.yml
+  ext/agent-toolkit/playbooks/preflight-check.yml
 ```
 
 The report is `env/local/logs/health-report-latest.json` and `.html`. A summary is printed at the end of the run.
