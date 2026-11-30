@@ -5,6 +5,8 @@ description: Find and change Intel® Agent Toolkit settings. Use when someone as
 
 # Configure Intel® Agent Toolkit
 
+This file is a summary. The exact steps, commands and fixes are in the `references/` file that each table row points to: open that file before you answer.
+
 ## 1. Use the environment's files
 
 Settings live in `<root>/env/<env>/` (see `AGENTS.md` to find `<root>` and `<env>`). `init` seeds these files once and never overwrites them. Do not edit `config.yaml` in this repo or `<root>/configs/defaults/`; those only seed new environments.

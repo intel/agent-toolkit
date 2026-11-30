@@ -5,6 +5,8 @@ description: Diagnose and fix Intel® Agent Toolkit problems. Use when someone s
 
 # Troubleshoot Intel® Agent Toolkit
 
+This file is a summary. The exact steps, commands and fixes are in the `references/` file that each table row points to: open that file before you answer.
+
 Diagnose read-only first. In the references, fixes that change the cluster, a host or an env file are marked **(changes the cluster)**, and fixes that lose data are marked **(deletes data)**. Show the command and get the user's OK first, and explicit confirmation for data loss. Never print secret values.
 
 ## 1. Get the facts

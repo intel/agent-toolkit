@@ -37,7 +37,7 @@ To install it: clone `intel/toolkit-manager`, run `./toolkit_manager.sh configur
 
 1. **Toolkit Manager root.** If `../../toolkit_manager.sh` exists (`../../es_auto_installer.sh` in a checkout from before the rename), this repo sits inside a Toolkit Manager checkout, and its root is `../..`. If `./toolkit_manager.sh` exists, you are already at the root and this repo is `ext/enterprise.agent-toolkit/`. Otherwise this is a standalone clone. Ask whether the user already has a Toolkit Manager checkout and use its path as `<root>`; if not, use the `agent-toolkit-install` skill.
 2. **Environment.** Each directory under `<root>/env/` is one environment (`local` unless `--env` was used at `init`). Ask which one if there are several.
-3. **Cluster access.** `export KUBECONFIG=<root>/env/<env>/kubeconfig.yaml`. On a bring-your-own cluster, the user's own kubeconfig is used instead.
+3. **Cluster access.** `export KUBECONFIG=<root>/env/<env>/kubeconfig.yaml`. Point `KUBECONFIG` at the file; do not open it, it holds the cluster admin credentials. On a bring-your-own cluster, the user's own kubeconfig is used instead.
 4. **Settings.** Edit the files in `<root>/env/<env>/`, never the copies in this repo or in `configs/defaults/`. The installer loads `global_config.yaml` after the `config.<layer>.yaml` files, so it wins when a key is in both (only `nodes.yaml` and `-- -e` on the command line load later).
 5. **Logs.** `<root>/env/<env>/logs/<action>-<target>-<timestamp>.log`. Read the newest one first.
 

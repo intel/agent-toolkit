@@ -5,6 +5,8 @@ description: Connect agent code to the components of an installed Intel® Agent 
 
 # Use the Intel® Agent Toolkit components from agent code
 
+This file is a summary. The exact steps, commands and fixes are in the `references/` file that each table row points to: open that file before you answer.
+
 ## 1. See what is installed
 
 ```bash
