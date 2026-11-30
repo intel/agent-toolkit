@@ -1,0 +1,31 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+---
+# Read-only.
+- name: "asp_dashboard | validate | Deployment, route and sign-in policy"
+  kubernetes.core.k8s_info:
+    api_version: "{{ item.api }}"
+    kind: "{{ item.kind }}"
+    namespace: "{{ agentsysperf_namespace }}"
+    name: "{{ item.name }}"
+  loop:
+    - {api: apps/v1, kind: Deployment, name: "{{ agentsysperf_dashboard_release }}-dashboard"}
+    - {api: gateway.networking.k8s.io/v1, kind: HTTPRoute, name: "{{ agentsysperf_dashboard_release }}-dashboard"}
+    - {api: gateway.envoyproxy.io/v1alpha1, kind: SecurityPolicy, name: "{{ agentsysperf_dashboard_release }}-dashboard-sso"}
+  loop_control:
+    label: "{{ item.kind }}/{{ item.name }}"
+  register: _asp_v_dash
+
+- name: "asp_dashboard | validate | Report"
+  vars:
+    _dep: "{{ _asp_v_dash.results[0].resources | first | default({}) }}"
+    _route: "{{ _asp_v_dash.results[1].resources | first | default({}) }}"
+    _ready: "{{ (_dep.status | default({})).readyReplicas | default(0) | int >= 1 }}"
+    _accepted: >-
+      {{ (_route.status | default({})).parents | default([]) | map(attribute='conditions') | flatten
+         | selectattr('type', 'equalto', 'Accepted') | selectattr('status', 'equalto', 'True') | list | length > 0 }}
+    _sso: "{{ _asp_v_dash.results[2].resources | length > 0 }}"
+  ansible.builtin.assert:
+    that: [_ready | bool, _accepted | bool, _sso | bool]
+    fail_msg: "AgentSysPerf dashboard: ready={{ _ready }}, route accepted={{ _accepted }}, sign-in policy={{ _sso }}."
+    success_msg: "AgentSysPerf dashboard ready at https://{{ agentsysperf_dashboard_hostname }}/ behind Keycloak sign-in."

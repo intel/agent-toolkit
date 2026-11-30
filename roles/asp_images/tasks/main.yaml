@@ -1,0 +1,18 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+---
+- name: "asp_images | dispatch | Assert supported action"
+  ansible.builtin.assert:
+    that: component_action | default('') in ['install', 'teardown', 'validate']
+    fail_msg: "asp_images: unsupported component_action='{{ component_action | default('') }}'"
+    quiet: true
+
+- name: "asp_images | dispatch | Shared facts"
+  ansible.builtin.include_role:
+    name: asp_common
+    tasks_from: facts.yaml
+    public: true
+
+- name: "asp_images | dispatch | Include {{ component_action }}"
+  ansible.builtin.include_tasks:
+    file: "{{ component_action }}.yaml"

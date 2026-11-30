@@ -1,0 +1,67 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+---
+# Host changes labels cannot take back: the images, BuildKit and its files. Safe when
+# nothing was installed.
+- name: "asp_images | teardown | containerd binary on each node"
+  ansible.builtin.systemd_service:
+    name: containerd
+  delegate_to: "{{ item }}"
+  loop: "{{ _asp_nodes }}"
+  register: _asp_t_ctd
+  failed_when: false
+
+- name: "asp_images | teardown | AgentSysPerf images on each node"
+  vars:
+    _bin: "{{ (item.status.ExecStart | default('') | regex_search('path=[^ ;]+') | default('', true) | regex_replace('^path=', '')) | dirname }}"
+  ansible.builtin.shell: >-
+    set -o pipefail;
+    ids=$({{ _bin }}/nerdctl --namespace k8s.io image ls -q --filter reference='agentsysperf-*' | sort -u);
+    if [ -n "$ids" ]; then {{ _bin }}/nerdctl --namespace k8s.io rmi -f $ids && echo removed; fi
+  args:
+    executable: /bin/bash
+  delegate_to: "{{ item.item }}"
+  become: true
+  loop: "{{ _asp_t_ctd.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  register: _asp_t_rmi
+  changed_when: "'removed' in _asp_t_rmi.stdout"
+  failed_when: false
+  when: (item.status.ExecStart | default('')) | length > 0
+
+- name: "asp_images | teardown | Stop buildkitd"
+  ansible.builtin.systemd_service:
+    name: asp-buildkitd
+    state: stopped
+  delegate_to: "{{ item }}"
+  become: true
+  loop: "{{ _asp_nodes }}"
+  failed_when: false
+
+- name: "asp_images | teardown | buildkitd service and files"
+  ansible.builtin.file:
+    path: "{{ item.1 }}"
+    state: absent
+  delegate_to: "{{ item.0 }}"
+  become: true
+  loop: "{{ _asp_nodes | product(['/etc/systemd/system/asp-buildkitd.service', agentsysperf_host_dir]) | list }}"
+
+- name: "asp_images | teardown | systemd reload"
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  delegate_to: "{{ item }}"
+  become: true
+  loop: "{{ _asp_nodes }}"
+
+- name: "asp_images | teardown | Node labels"
+  kubernetes.core.k8s:
+    state: patched
+    kind: Node
+    name: "{{ item }}"
+    definition:
+      metadata:
+        labels:
+          agentsysperf.intel.com/images: null
+  loop: "{{ _asp_nodes }}"
+  failed_when: false

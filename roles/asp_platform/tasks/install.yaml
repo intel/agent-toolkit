@@ -1,0 +1,21 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+---
+- name: "asp_platform | Checks before anything changes"
+  ansible.builtin.include_tasks: preflight.yaml
+
+- name: "asp_platform | Result store"
+  ansible.builtin.include_tasks: store.yaml
+
+- name: "asp_platform | Gateway key"
+  ansible.builtin.include_tasks: llm_key.yaml
+  when: agentsysperf_llm_key_enabled | bool and _asp_has_litellm | bool
+
+- name: "asp_platform | Driver RBAC"
+  ansible.builtin.include_tasks: runner.yaml
+
+- name: "asp_platform | Observability"
+  ansible.builtin.include_tasks: observability.yaml
+
+- name: "asp_platform | Contract"
+  ansible.builtin.include_tasks: contract.yaml

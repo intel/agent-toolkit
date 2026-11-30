@@ -140,6 +140,8 @@ Enables agents to safely execute code and run arbitrary actions in isolated envi
 
 **Optional provider:** [NVIDIA OpenShell](docs/openshell.md) — policy-enforced sandboxes on top of Agent Sandbox (egress default-deny, L7 rules, Landlock, credential isolation with GenAI Gateway keys). Enable with `openshell_enabled: true` in `config.agent-toolkit.yaml`.
 
+**Optional benchmarking:** [AgentSysPerf](docs/agentsysperf.md) — scored agent benchmarks and concurrency ladders with their system cost, on its own dashboard, Grafana and Langfuse. Enable with `agentsysperf_enabled: true` in `config.agent-toolkit.yaml`.
+
 ---
 
 ### Memory, State & Context

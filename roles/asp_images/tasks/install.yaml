@@ -1,0 +1,58 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+---
+# Built once on one node into containerd's k8s.io namespace, then loaded on every other
+# node, which is labelled so AgentSysPerf pods land only where the images are.
+- name: "asp_images | Images and build node"
+  ansible.builtin.set_fact:
+    _asp_build_node: "{{ agentsysperf_build_node or (_asp_nodes | first) }}"
+    _asp_images: "{{ asp_images_dockerfiles.keys() | map('regex_replace', '^', 'agentsysperf-') | map('regex_replace', '$', ':' ~ _asp_image_tag) | list }}"
+    _asp_bk_dir: "{{ agentsysperf_host_dir }}"
+    _asp_bk_sock: "unix:///run/agentsysperf-buildkit.sock"
+
+- name: "asp_images | containerd on each node"
+  ansible.builtin.include_tasks: tools.yaml
+
+- name: "asp_images | Images already on each node"
+  ansible.builtin.command:
+    argv: ["{{ _asp_bin[item.0] }}/nerdctl", --namespace, k8s.io, image, inspect, "{{ item.1 }}"]
+  delegate_to: "{{ item.0 }}"
+  become: true
+  loop: "{{ _asp_nodes | product(_asp_images) | list }}"
+  register: _asp_have
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: "asp_images | What is missing"
+  ansible.builtin.set_fact:
+    _asp_missing_nodes: "{{ _asp_have.results | rejectattr('rc', 'equalto', 0) | map(attribute='item') | map('first') | unique | list }}"
+    _asp_build_needed: >-
+      {{ agentsysperf_images_rebuild | bool or 'dirty' in _asp_image_tag
+         or (_asp_have.results | rejectattr('rc', 'equalto', 0) | map(attribute='item') | map('first')
+             | select('equalto', _asp_build_node) | list | length > 0) }}
+
+- name: "asp_images | Build"
+  ansible.builtin.include_tasks: build.yaml
+  when: _asp_build_needed | bool
+
+- name: "asp_images | Load on the other nodes"
+  ansible.builtin.include_tasks: distribute.yaml
+  when: >-
+    _asp_nodes | length > 1
+    and (_asp_build_needed | bool or (_asp_missing_nodes | reject('equalto', _asp_build_node) | list | length > 0))
+
+- name: "asp_images | Label the nodes that hold the images"
+  kubernetes.core.k8s:
+    state: patched
+    kind: Node
+    name: "{{ item }}"
+    definition:
+      metadata:
+        labels:
+          agentsysperf.intel.com/images: "{{ _asp_image_tag }}"
+  loop: "{{ _asp_nodes }}"
+
+- name: "asp_images | Ready"
+  ansible.builtin.debug:
+    msg: "{{ _asp_images | join(', ') }} on {{ _asp_nodes | join(', ') }} (source {{ _asp_source_ref }})"

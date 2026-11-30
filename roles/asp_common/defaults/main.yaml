@@ -1,0 +1,45 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+---
+# Shared by the asp_* components. Operators set the switch and settings in config.agent-toolkit.yaml.
+agentsysperf_enabled: false
+# The AgentSysPerf checkout that Toolkit Manager's init clones (repos.agent-toolkit.yaml); used unmodified.
+agentsysperf_repo_dir: "{{ playbook_dir }}/../ext/agentsysperf"
+
+agentsysperf_namespace: "agent-sysperf"
+agentsysperf_sandbox_namespace: "{{ agent_sandbox_namespace | default('agent-sandbox-system') }}"
+
+# build: on the nodes from ext/agentsysperf | registry: <agentsysperf_registry>/agentsysperf-{driver,dashboard}:<tag>
+agentsysperf_image_source: "build"
+agentsysperf_registry: ""
+agentsysperf_image_tag: ""                 # empty: the checkout's git describe
+agentsysperf_images_rebuild: false
+agentsysperf_build_node: ""                # empty: the first control-plane node
+agentsysperf_buildkit_version: "v0.35.1"
+agentsysperf_buildkit_sha256: "b248c2b91698aafef11818fe8b681dc5e341581f7d5676709ff45ca1f29b0408"
+agentsysperf_buildkit_url: "https://github.com/moby/buildkit/releases/download/{{ agentsysperf_buildkit_version }}/buildkit-{{ agentsysperf_buildkit_version }}.linux-amd64.tar.gz"
+agentsysperf_host_dir: "/var/lib/agentsysperf"
+
+agentsysperf_llm_key_enabled: true
+agentsysperf_llm_key_alias: "agent-sysperf-driver"
+agentsysperf_rotate_llm_key: false
+agentsysperf_llm_model: "{{ llm_services_autodeploy_models | default([], true) | first | default('', true) }}"
+
+agentsysperf_driver_sa: "agentsysperf-driver"
+agentsysperf_driver_node: ""
+agentsysperf_sandbox_nodes: []
+agentsysperf_sandbox_pool: ""
+# Task-pod DNS without a proxy: public (agentsysperf_public_nameservers) | none
+agentsysperf_sandbox_dns: "public"
+agentsysperf_public_nameservers: []
+
+agentsysperf_store_database: "aspdb"
+agentsysperf_teardown_delete_results: false
+
+agentsysperf_observability_enabled: "{{ observability_enabled | default(true) }}"
+
+agentsysperf_dashboard_enabled: true
+agentsysperf_dashboard_release: "agent-sysperf"
+agentsysperf_dashboard_hostname: "agent-sysperf.{{ base_domain_name | default('inteltoolkits.ai') }}"
+agentsysperf_dashboard_allowed_groups: []
+agentsysperf_dashboard_oidc_client_id: "agentsysperf-dashboard"

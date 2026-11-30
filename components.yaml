@@ -47,3 +47,27 @@ components:
     layer: agent-toolkit
     enabled: "{{ kuberay_enabled | default(false) | bool }}"
     depends_on: []
+
+  # AgentSysPerf (agentsysperf_enabled): benchmarks agents on this layer from the unmodified
+  # ext/agentsysperf checkout. Teardown always plans them, so switching off strands nothing.
+  - name: asp_platform
+    layer: agent-toolkit
+    teardown: both
+    enabled: "{{ (agentsysperf_enabled | default(false) | bool) or (component_action | default('install')) == 'teardown' }}"
+    depends_on: [pgvector, agent_sandbox]
+
+  - name: asp_images
+    layer: agent-toolkit
+    teardown: both
+    enabled: >-
+      {{ ((agentsysperf_enabled | default(false) | bool) and (agentsysperf_image_source | default('build')) == 'build')
+         or (component_action | default('install')) == 'teardown' }}
+    depends_on: [asp_platform]
+
+  - name: asp_dashboard
+    layer: agent-toolkit
+    teardown: both
+    enabled: >-
+      {{ ((agentsysperf_enabled | default(false) | bool) and (agentsysperf_dashboard_enabled | default(true) | bool))
+         or (component_action | default('install')) == 'teardown' }}
+    depends_on: [asp_platform, asp_images]

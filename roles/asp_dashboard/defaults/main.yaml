@@ -1,0 +1,6 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+---
+# Shared settings: asp_common/defaults/main.yaml.
+asp_dashboard_port: 7870
+asp_dashboard_helm_timeout: "600s"

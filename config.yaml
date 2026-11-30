@@ -68,6 +68,18 @@ kuberay_enabled: false
 kuberay_namespace: "ray-system"
 kuberay_operator_version: "1.3.0"
 
+# --- AgentSysPerf (optional) ---
+# Agent benchmarking on this cluster: result store on pgvector, a LiteLLM key, the driver's
+# RBAC and the dashboard. Runs: helm install <name> ext/agentsysperf/deploy/chart -f <preset>.
+agentsysperf_enabled: false                   # needs ext/agentsysperf (init agent-toolkit clones it)
+agentsysperf_image_source: "build"            # build: on the nodes from ext/agentsysperf | registry
+agentsysperf_dashboard_enabled: true          # https://agent-sysperf.<base_domain_name>/, Keycloak sign-in
+agentsysperf_dashboard_allowed_groups: []     # Keycloak groups; empty: the platform admin group
+# agentsysperf_llm_model: "qwen2-5-coder-14b" # unset: the first model in llm_services_autodeploy_models
+agentsysperf_driver_node: ""                  # pin the driver to this node; empty: any node with the images
+agentsysperf_sandbox_nodes: []                # task-pod nodes for run-streams ladders; empty: the driver's node
+agentsysperf_teardown_delete_results: false   # true: teardown also drops the results database
+
 # --- Istio mesh ---
 # Namespaces LiteLLM admits; add your own ambient-labelled agent namespace here.
 litellm_allowed_namespaces:

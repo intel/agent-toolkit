@@ -1,0 +1,17 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+---
+# nerdctl and runc sit beside containerd: <checkout>/.kubespray/bin on a single-node
+# install, /usr/local/bin on multi-node. The running service says which.
+- name: "asp_images | containerd binary on each node"
+  ansible.builtin.systemd_service:
+    name: containerd
+  delegate_to: "{{ item }}"
+  loop: "{{ _asp_nodes }}"
+  register: _asp_ctd
+
+- name: "asp_images | Where nerdctl and runc are"
+  ansible.builtin.set_fact:
+    _asp_bin: >-
+      {{ dict(_asp_nodes | zip(_asp_ctd.results | map(attribute='status.ExecStart')
+              | map('regex_search', 'path=[^ ;]+') | map('regex_replace', '^path=', '') | map('dirname'))) }}

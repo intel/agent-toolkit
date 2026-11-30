@@ -81,6 +81,31 @@
   vars:
     _authz_args: "- --cache-enabled=true\n        - --authz-mode=tokenreview\n        - --authz-tokenreview-require-token=true"
 
+# Ambient mesh callers reach the router as HBONE on 15008, which the upstream policy does not admit.
+- name: "agent_sandbox | Admit mesh callers to the sandbox-router (HBONE)"
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: eat-sandbox-router-mesh
+        namespace: "{{ agent_sandbox_namespace }}"
+        labels:
+          app.kubernetes.io/managed-by: agentic-ai-stack
+      spec:
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: sandbox-router
+            app.kubernetes.io/component: sandbox-router
+        policyTypes: [Ingress]
+        ingress:
+          - from:
+              - namespaceSelector: {}
+            ports:
+              - {protocol: TCP, port: 15008}
+  when: istio_enabled | default(false) | bool
+
 - name: "agent_sandbox | Wait for sandbox-router to be ready"
   kubernetes.core.k8s_info:
     kind: Deployment
@@ -237,15 +262,22 @@
               - "WarmPool : {{ kata_warm_pool_name }} (size={{ kata_warm_pool_size }})"
               - "Verify   : kubectl get sandbox,pod -n {{ agent_sandbox_namespace }} -l sandbox=kata"
 
+# The toolkit's own pods only (controller, router, warm pools): other workloads share the namespace.
 - name: "agent_sandbox | Wait for Agent Sandbox pods to be ready"
   kubernetes.core.k8s_info:
     kind: Pod
     namespace: "{{ agent_sandbox_namespace }}"
   register: _asb_pods
+  vars:
+    _asb_own: >-
+      {{ (_asb_pods.resources | default([]) | selectattr('metadata.labels.app', 'defined')
+          | selectattr('metadata.labels.app', 'in', ['agent-sandbox-controller', 'sandbox-router']) | list)
+         + (_asb_pods.resources | default([]) | selectattr('metadata.labels', 'defined')
+            | selectattr('metadata.labels', 'contains', 'agents.x-k8s.io/warm-pool-sandbox') | list) }}
   until: >-
-    _asb_pods.resources | default([]) | length > 0 and
-    (_asb_pods.resources | rejectattr('status.phase', 'in', ['Running', 'Succeeded']) | list | length == 0) and
-    (_asb_pods.resources | selectattr('status.phase', 'eq', 'Running')
+    _asb_own | length > 0 and
+    (_asb_own | rejectattr('status.phase', 'in', ['Running', 'Succeeded']) | list | length == 0) and
+    (_asb_own | selectattr('status.phase', 'eq', 'Running')
      | map(attribute='status.containerStatuses') | flatten | rejectattr('ready') | list | length == 0)
   retries: 60
   delay: 10

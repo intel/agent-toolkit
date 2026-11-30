@@ -21,12 +21,10 @@ pgvector_password: "{{ lookup('password', '/dev/null length=24 chars=ascii_lette
 
 
 # Resources
-pgvector_resources:
-  requests:
-    cpu: "250m"
-    memory: "512Mi"
-  limits:
-    cpu: "2"
-    memory: "2Gi"
+# Larger while AgentSysPerf is on: its run-streams ladders hold one connection per slot (+ 10)
+pgvector_resources: >-
+  {{ {'requests': {'cpu': '1', 'memory': '2Gi'}, 'limits': {'cpu': '8', 'memory': '8Gi'}}
+     if agentsysperf_enabled | default(false) | bool
+     else {'requests': {'cpu': '250m', 'memory': '512Mi'}, 'limits': {'cpu': '2', 'memory': '2Gi'}} }}
 # PostgreSQL server settings, e.g. max_connections: 600; empty keeps the image defaults
-pgvector_parameters: {}
+pgvector_parameters: "{{ {'max_connections': '600', 'shared_buffers': '1GB'} if agentsysperf_enabled | default(false) | bool else {} }}"

@@ -1,0 +1,125 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+---
+# Library tasks (include_role tasks_from, public): what every asp_* component derives.
+- name: "agentsysperf | facts | The AgentSysPerf checkout"
+  ansible.builtin.stat:
+    path: "{{ agentsysperf_repo_dir }}/deploy/chart/Chart.yaml"
+  register: _asp_checkout
+
+# Teardown deletes by name and runs without it, so switching off never strands anything.
+- name: "agentsysperf | facts | Install and validate need the checkout"
+  ansible.builtin.assert:
+    that: _asp_checkout.stat.exists or (component_action | default('install')) == 'teardown'
+    fail_msg: >-
+      agentsysperf_enabled is true, but {{ agentsysperf_repo_dir }} holds no AgentSysPerf checkout.
+      Clone it with: ./toolkit_manager.sh init agent-toolkit --env {{ env_name | default('local') }}
+    quiet: true
+
+- name: "agentsysperf | facts | Source ref of the checkout"
+  ansible.builtin.command:
+    argv: [git, -C, "{{ agentsysperf_repo_dir | realpath }}", describe, --always, --dirty, --match, "v[0-9]*"]
+  register: _asp_describe
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: "agentsysperf | facts | Names"
+  ansible.builtin.set_fact:
+    _asp_repo: "{{ agentsysperf_repo_dir | realpath }}"
+    _asp_source_ref: "{{ _asp_describe.stdout | default('', true) | trim or 'unknown' }}"
+    # Also a label value: at most 63 of [A-Za-z0-9_.-], alphanumeric at both ends.
+    _asp_image_tag: >-
+      {{ (agentsysperf_image_tag or (_asp_describe.stdout | default('', true) | trim) or 'dev')
+         | regex_replace('[^A-Za-z0-9_.-]', '-') | truncate(63, true, '')
+         | regex_replace('^[^A-Za-z0-9]+|[^A-Za-z0-9]+$', '') }}
+    _asp_nodes: "{{ (groups['kube_control_plane'] | default([])) | union(groups['kube_node'] | default([])) }}"
+    _asp_istio: "{{ istio_enabled | default(true) | bool }}"
+    _asp_litellm_ns: "{{ litellm_namespace | default('litellm') }}"
+    _asp_pgvector_ns: "{{ pgvector_namespace | default('pgvector') }}"
+    _asp_nri_owner: >-
+      {{ 'toolkit' if (kubernetes_cpu_policy | default('nri-balloons')) == 'nri-balloons'
+                      and (kubernetes_accelerator | default('cpu')) == 'cpu' else '' }}
+    _asp_proxy_url: "{{ https_proxy | default('', true) or http_proxy | default('', true) }}"
+
+- name: "agentsysperf | facts | Images"
+  ansible.builtin.set_fact:
+    _asp_driver_image: >-
+      {{ (agentsysperf_registry ~ '/agentsysperf-driver:' ~ agentsysperf_image_tag)
+         if agentsysperf_image_source == 'registry' else ('agentsysperf-driver:' ~ _asp_image_tag) }}
+    _asp_dashboard_repository: >-
+      {{ (agentsysperf_registry ~ '/agentsysperf-dashboard') if agentsysperf_image_source == 'registry'
+         else 'agentsysperf-dashboard' }}
+    _asp_dashboard_tag: "{{ agentsysperf_image_tag if agentsysperf_image_source == 'registry' else _asp_image_tag }}"
+    # Built images exist only on the nodes asp_images loaded them into.
+    _asp_node_selector: >-
+      {{ {} if agentsysperf_image_source == 'registry' else {'agentsysperf.intel.com/images': _asp_image_tag} }}
+
+- name: "agentsysperf | facts | Sandbox router"
+  kubernetes.core.k8s_info:
+    kind: Deployment
+    namespace: "{{ agentsysperf_sandbox_namespace }}"
+    name: "{{ item }}"
+  loop: [sandbox-router, sandbox-router-deployment]
+  register: _asp_routers
+
+- name: "agentsysperf | facts | LiteLLM"
+  kubernetes.core.k8s_info:
+    kind: Pod
+    namespace: "{{ _asp_litellm_ns }}"
+    label_selectors: [app.kubernetes.io/name=litellm]
+    field_selectors: [status.phase=Running]
+  register: _asp_litellm_pods
+
+- name: "agentsysperf | facts | Langfuse keys"
+  kubernetes.core.k8s_info:
+    kind: Secret
+    namespace: "{{ _asp_litellm_ns }}"
+    name: langfuse-api-keys
+  register: _asp_langfuse
+  no_log: true
+
+- name: "agentsysperf | facts | The kubernetes Service"
+  kubernetes.core.k8s_info:
+    kind: Service
+    namespace: default
+    name: kubernetes
+  register: _asp_k8s_svc
+
+# Task pods get the proxy by address: they have no resolver of their own.
+- name: "agentsysperf | facts | Resolve the proxy"
+  ansible.builtin.command:
+    argv: [getent, ahostsv4, "{{ _asp_proxy_url | urlsplit('hostname') }}"]
+  register: _asp_proxy_lookup
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when:
+    - _asp_proxy_url | length > 0
+    - not ((_asp_proxy_url | urlsplit('hostname')) is match('^[0-9.]+$'))
+
+- name: "agentsysperf | facts | Cluster facts"
+  vars:
+    _host: "{{ _asp_proxy_url | urlsplit('hostname') if _asp_proxy_url else '' }}"
+    _no_proxy_base: "{{ no_proxy | default('', true) }}"
+  ansible.builtin.set_fact:
+    _asp_router_v1: "{{ _asp_routers.results[0].resources | default([]) | length > 0 }}"
+    _asp_router_v0: "{{ _asp_routers.results[1].resources | default([]) | length > 0 }}"
+    _asp_has_litellm: "{{ _asp_litellm_pods.resources | default([]) | length > 0 }}"
+    _asp_has_langfuse: "{{ _asp_langfuse.resources | default([]) | length > 0 }}"
+    _asp_proxy_ips: >-
+      {{ [] if not _host
+         else ([_host] if _host is match('^[0-9.]+$')
+               else (_asp_proxy_lookup.stdout_lines | default([]) | map('split') | map('first') | unique | list)) }}
+    _asp_proxy_port: >-
+      {{ ((_asp_proxy_url | urlsplit('port')) or (443 if (_asp_proxy_url | urlsplit('scheme')) == 'https' else 80))
+         if _asp_proxy_url else 0 }}
+    _asp_no_proxy: >-
+      {{ ([_no_proxy_base, '.svc', '.svc.cluster.local', '.cluster.local']
+          + (_asp_k8s_svc.resources | default([]) | map(attribute='spec.clusterIP') | list)) | select | join(',') }}
+    _asp_dashboard_url: "https://{{ agentsysperf_dashboard_hostname }}/"
+    _asp_grafana_url: >-
+      {{ ('https://' ~ base_domain_name ~ (observability_grafana_path | default('/grafana')))
+         if (routing_mode | default('subdomain')) == 'path'
+         else ('https://' ~ (observability_grafana_hostname | default('grafana.' ~ base_domain_name))) }}
+    _asp_langfuse_ui_url: "https://{{ langfuse_hostname | default('langfuse.' ~ base_domain_name) }}"

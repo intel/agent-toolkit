@@ -1,0 +1,5 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+---
+# Shared settings: asp_common/defaults/main.yaml.
+asp_platform_helm_timeout: "300s"

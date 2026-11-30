@@ -1,0 +1,53 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+---
+# The portal entry lives in the gateway's ConfigMap, which labels never take back; the
+# rest is here for an env no install labelled. Safe when nothing was installed.
+- name: "asp_dashboard | teardown | Sign-in policy"
+  ansible.builtin.include_role:
+    name: gateway
+    tasks_from: route_sso.yaml
+  vars:
+    gateway_route_name: "{{ agentsysperf_dashboard_release }}-dashboard"
+    gateway_route_namespace: "{{ agentsysperf_namespace }}"
+    gateway_route_policy_name: "{{ agentsysperf_dashboard_release }}-dashboard-sso"
+    gateway_route_state: absent
+
+- name: "asp_dashboard | teardown | Route"
+  kubernetes.core.k8s:
+    state: absent
+    api_version: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    name: "{{ agentsysperf_dashboard_release }}-dashboard"
+    namespace: "{{ agentsysperf_namespace }}"
+  failed_when: false
+
+- name: "asp_dashboard | teardown | Unpublish {{ agentsysperf_dashboard_hostname }}"
+  ansible.builtin.include_role:
+    name: gateway
+    tasks_from: unpublish.yaml
+  vars:
+    gateway_publish_name: agent-sysperf
+    gateway_publish_namespace: "{{ agentsysperf_namespace }}"
+    gateway_publish_host: "{{ agentsysperf_dashboard_hostname }}"
+    gateway_publish_mode: subdomain
+
+- name: "asp_dashboard | teardown | Dashboard release"
+  kubernetes.core.helm:
+    name: "{{ agentsysperf_dashboard_release }}"
+    release_namespace: "{{ agentsysperf_namespace }}"
+    state: absent
+    wait: true
+
+- name: "asp_dashboard | teardown | Gateway-only policy and client secret"
+  kubernetes.core.k8s:
+    state: absent
+    api_version: "{{ item.api }}"
+    kind: "{{ item.kind }}"
+    namespace: "{{ agentsysperf_namespace }}"
+    name: "{{ item.name }}"
+  loop:
+    - {api: networking.k8s.io/v1, kind: NetworkPolicy, name: "{{ agentsysperf_dashboard_release }}-dashboard-gateway-only"}
+    - {api: v1, kind: Secret, name: "{{ agentsysperf_dashboard_release }}-dashboard-sso"}
+  loop_control:
+    label: "{{ item.kind }}/{{ item.name }}"

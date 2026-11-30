@@ -1,0 +1,74 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+---
+# In the mesh: the toolkit's mTLS is strict, so a pod outside it cannot reach pgvector.
+- name: "asp_platform | store | Namespace {{ agentsysperf_namespace }}"
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ agentsysperf_namespace }}"
+        labels: >-
+          {{ ({'istio.io/dataplane-mode': 'ambient'} if _asp_istio | bool else {})
+             | combine({'pod-security.kubernetes.io/enforce': 'restricted',
+                        'pod-security.kubernetes.io/audit': 'restricted',
+                        'pod-security.kubernetes.io/warn': 'restricted'} if enforce_pss | default(false) | bool else {}) }}
+
+- name: "asp_platform | store | pgvector credentials"
+  kubernetes.core.k8s_info:
+    kind: Secret
+    namespace: "{{ _asp_pgvector_ns }}"
+    name: pgvector-credentials
+  register: _asp_pgv_secret
+  no_log: true
+
+- name: "asp_platform | store | Users"
+  vars:
+    _d: "{{ _asp_pgv_secret.resources[0].data }}"
+  ansible.builtin.set_fact:
+    _asp_pg_su: "{{ _d.POSTGRES_USER | b64decode }}"
+    _asp_pg_user: "{{ (_d.username | default(_d.POSTGRES_USER)) | b64decode }}"
+    _asp_pg_pass: "{{ (_d.password | default(_d.POSTGRES_PASSWORD)) | b64decode }}"
+  no_log: true
+
+# psql over the pod's local socket, which pgvector trusts.
+- name: "asp_platform | store | Is {{ agentsysperf_store_database }} there"
+  kubernetes.core.k8s_exec:
+    namespace: "{{ _asp_pgvector_ns }}"
+    pod: "{{ _asp_pgv_pods.resources[0].metadata.name }}"
+    command: >-
+      psql -U {{ _asp_pg_su }} -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='{{ agentsysperf_store_database }}'"
+  register: _asp_db_check
+  changed_when: false
+  check_mode: false
+
+- name: "asp_platform | store | Create {{ agentsysperf_store_database }}"
+  kubernetes.core.k8s_exec:
+    namespace: "{{ _asp_pgvector_ns }}"
+    pod: "{{ _asp_pgv_pods.resources[0].metadata.name }}"
+    command: >-
+      psql -U {{ _asp_pg_su }} -d postgres -c "CREATE DATABASE {{ agentsysperf_store_database }} OWNER {{ _asp_pg_user }}"
+  when: (_asp_db_check.stdout | default('') | trim) != '1'
+
+# Keepalives: a run holds one connection idle through the whole agent phase.
+- name: "asp_platform | store | DSN Secret in both namespaces"
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: asp-pg-dsn
+        namespace: "{{ item }}"
+      type: Opaque
+      data:
+        dsn: >-
+          {{ ('postgresql://' ~ (_asp_pg_user | urlencode) ~ ':' ~ (_asp_pg_pass | urlencode)
+              ~ '@pgvector.' ~ _asp_pgvector_ns ~ '.svc.cluster.local:5432/' ~ agentsysperf_store_database
+              ~ '?keepalives=1&keepalives_idle=300&keepalives_interval=30&keepalives_count=3') | b64encode }}
+  loop:
+    - "{{ agentsysperf_namespace }}"
+    - "{{ agentsysperf_sandbox_namespace }}"
+  no_log: true
