@@ -88,7 +88,7 @@ On the release track, use the names and paths in the right-hand column wherever 
 
 ## Skills
 
-The skills live in `.agents/skills/`, the shared location of the open Agent Skills format. Copilot, Cursor, Antigravity, Gemini CLI, Codex and Junie load them from there automatically. If your assistant does not list them (for example Claude Code, which reads this file through `CLAUDE.md`, or Cline), open the `SKILL.md` that fits the task before answering, and follow it.
+The skills live in `.agents/skills/`, the shared location of the open Agent Skills format. Copilot, Cursor, Antigravity, Gemini CLI, Codex and Junie load them from there automatically, and Claude Code and Cline load them through the `.claude/skills` link. Whether or not your assistant lists them, open the `SKILL.md` that fits the task before answering, and follow it.
 
 | Skill | Use it to | Path |
 |---|---|---|

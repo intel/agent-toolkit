@@ -289,7 +289,7 @@ This repository ships instructions and skills for AI coding assistants (GitHub C
 | File | Purpose |
 |---|---|
 | [`AGENTS.md`](AGENTS.md) | What each component is for, how to find your installation, and the rules the assistant follows (read-only diagnosis first, never print secrets, ask before changing anything) |
-| [`.agents/skills/`](.agents/skills) | Four skills: `agent-toolkit-install`, `agent-toolkit-configuration`, `agent-toolkit-components`, `agent-toolkit-troubleshoot` |
+| [`.agents/skills/`](.agents/skills) | Four skills: `agent-toolkit-install`, `agent-toolkit-configuration`, `agent-toolkit-components`, `agent-toolkit-troubleshoot` (`.claude/skills` links here, for Claude Code and Cline) |
 | [`.github/copilot-instructions.md`](.github/copilot-instructions.md), [`CLAUDE.md`](CLAUDE.md) | Short entry points for Copilot Chat and Claude Code, which point at the files above |
 
 After `init agent-toolkit`, open `ext/enterprise.agent-toolkit/` in your editor (or start your assistant's CLI there), so the assistant loads these files. Then ask, for example, "check my Agent Toolkit install" or "connect my LangGraph agent to Redis and the sandbox".
