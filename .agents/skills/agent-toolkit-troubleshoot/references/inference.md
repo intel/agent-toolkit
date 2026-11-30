@@ -29,13 +29,13 @@ Classify by the JSON body (`error.type`, `error.message`) first. Status codes fo
 - **Fix:** use a name from `/v1/models`, or wait until the model is Ready (MOD-5). Ready but missing: MOD-6.
 
 ### LLM-3 Embeddings return HTTP 400, or rerank returns HTTP 500, through LiteLLM
-- **Why:** on the main track, model-manager registers every model in LiteLLM as `openai/<name>` with no `mode`, embedding and rerank models included. LiteLLM then sends an embeddings request vLLM rejects, and has no rerank route for that provider. The release track registers them as `hosted_vllm/<name>` with `model_info.mode` and does not have this problem.
+- **Why:** the model is registered in LiteLLM as `openai/<name>` with no `mode`. LiteLLM then sends an embeddings request vLLM rejects, and has no rerank route for that provider. Current inference revisions register vLLM embedding and rerank models as `hosted_vllm/<name>` with `model_info.mode`, but only on a deploy with `--wait` (the install and the documented commands use it). A deploy without `--wait` registers the model from a background reconciler that does not know its category, so it still gets `openai/<name>`. Older main-track revisions always used `openai/<name>`.
 - **Check:** models are stored in LiteLLM's database, not in the `litellm-config` ConfigMap. With a port-forward (`kubectl port-forward -n litellm svc/litellm 4000:4000`) and the master key in a variable: `curl -s localhost:4000/model/info -H "Authorization: Bearer $MK" | jq '.data[] | {model_name, model: .litellm_params.model, mode: .model_info.mode}'`.
-- **Fix:** report it as an inference-layer bug. As a workaround, re-register the model with `POST /model/new`: `litellm_params.model` = `hosted_vllm/<name>`, the same `api_base`, and `model_info.mode` = `embedding` or `rerank` **(changes the cluster)**.
+- **Fix:** `./model-manager deploy <name> --wait` again, which registers it again with the right provider **(changes the cluster)**. On an older inference revision, re-register the model with `POST /model/new`: `litellm_params.model` = `hosted_vllm/<name>`, the same `api_base`, and `model_info.mode` = `embedding` or `rerank` **(changes the cluster)**.
 
 ### LLM-4 A changed LiteLLM setting (hybrid router, tier candidates, sizing, `routing_mode`) has no effect
 - **Why:** an existing LiteLLM release is skipped: `LiteLLM already deployed in litellm — skipping install (litellm_reconcile: true upgrades it with the current settings).` The access policies, the HTTPRoute and the guardrail are applied on every run anyway.
-- **Fix:** `./es_auto_installer.sh install litellm --only --env <env> -- -e litellm_reconcile=true` **(changes the cluster)**.
+- **Fix:** `./toolkit_manager.sh install litellm --only --env <env> -- -e litellm_reconcile=true` **(changes the cluster)**.
 
 ### LLM-5 Client times out on chat calls
 - **Why:** CPU inference. A busy 14B model has taken 85 s, and 1,500 output tokens about 3 minutes through the gateway.
@@ -90,7 +90,7 @@ The guardrail screens the last user message of **every** request and every key, 
 
 ### GRD-4 `vllm-sr/auto` does not route to a newly deployed model
 - **Why:** the vLLM Semantic Router picks its routable models when it is installed.
-- **Fix:** re-run `./es_auto_installer.sh install vllm_sr --only --env <env>` after deploying the model **(changes the cluster)**.
+- **Fix:** re-run `./toolkit_manager.sh install vllm_sr --only --env <env>` after deploying the model **(changes the cluster)**.
 
 ### GRD-5 HTTP 500 for under a second right after a model deploy or a router change
 - **Why:** the AI gateway reloads its configuration.
@@ -134,10 +134,10 @@ Read `kubectl logs ... --previous`. The shipped catalog already works around the
 - `mat1 must be a 2D tensor` (vision models)
 - `Target model vocab_size=... Draft model vocab_size=...`: `qwen2-5-coder-14b-specdec` never loads (upstream vLLM limitation)
 
-`qwen3-5-2b-ovms` crashes with SIGSEGV (exit 139) on some Xeon hosts. Do not use these two models.
+`qwen3-5-2b-ovms` crashes with SIGSEGV (exit 139) on some Intel® Xeon® hosts. Do not use these two models.
 
 ### MOD-5 Running but never Ready; events show `Startup probe failed`
-- **Why:** a large model has up to 20 minutes to load. `./model-manager deploy --wait` gives up after 900 s **and still exits 0**, so its exit code proves nothing.
+- **Why:** a large model has up to 20 minutes to load. `./model-manager deploy --wait` gives up after 900 s, exits 1, and rolls back a model it created.
 - **Fix:** watch `kubectl get llminferenceservice <m> -n llm-inference`, or deploy with `--wait --wait-timeout 1800` **(changes the cluster)**.
 
 ### MOD-6 Ready, but missing from `/v1/models` (`The model is serving but will NOT appear in /v1/models.`)
@@ -149,4 +149,4 @@ Read `kubectl logs ... --previous`. The shipped catalog already works around the
 - **Fix:** undeploy, then deploy; or run the deploy with `MM_NRI_PREFLIGHT=warn` **(changes the cluster)**.
 
 ### MOD-8 model-manager stops with `Multiple environments available but stdin is not a terminal.`
-- **Fix:** `ES_ENV=<env> ./model-manager ...`. Its `--env K=V` option sets an environment variable in the model pod; it does not pick the Toolkit Manager environment.
+- **Fix:** `TKM_ENV=<env> ./model-manager ...`. Its `--env K=V` option sets an environment variable in the model pod; it does not pick the Toolkit Manager environment.

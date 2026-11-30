@@ -19,7 +19,7 @@ ray.init("ray://ray-cluster-head-svc.ray-system.svc.cluster.local:10001")
 - The client must match the cluster: `pip install "ray[default]==2.40.0"` on Python 3.12. A different Ray or Python version fails on connect.
 - From a laptop: `kubectl port-forward -n ray-system svc/ray-cluster-head-svc 10001:10001`, then `ray.init("ray://localhost:10001")`.
 - Ray workers can call LiteLLM; `ray-system` is in `litellm_allowed_namespaces`.
-- Do not `kubectl scale raycluster` (it has no scale subresource). Set `kuberay_worker_replicas`, `kuberay_worker_min_replicas` or `kuberay_worker_max_replicas` and re-run `./es_auto_installer.sh install kuberay --only` **(changes the cluster)**. The autoscaler owns the replica count.
+- Do not `kubectl scale raycluster` (it has no scale subresource). Set `kuberay_worker_replicas`, `kuberay_worker_min_replicas` or `kuberay_worker_max_replicas` and re-run `./toolkit_manager.sh install kuberay --only` **(changes the cluster)**. The autoscaler owns the replica count.
 
 ## Langfuse: LLM traces with no code change
 
@@ -49,4 +49,4 @@ OTEL_SERVICE_NAME=<your-agent>
 
 The collector feeds Tempo, viewed in Grafana (`https://grafana.<base_domain_name>`).
 
-The Agent Sandbox SDK emits its own spans when you pass `tracer_config=SandboxTracerConfig(enable_tracing=True, trace_service_name="<your-agent>")` to `SandboxClient` (from `k8s_agent_sandbox.models`). It needs the extra, `pip install "k8s-agent-sandbox[tracing]==0.5.0"`; without it the SDK only logs `OpenTelemetry not installed`. Its exporter speaks **gRPC**, so point it at port 4317: `OTEL_EXPORTER_OTLP_ENDPOINT=http://opentelemetry-collector.monitoring.svc.cluster.local:4317`. If the rest of your app exports over HTTP, set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` per exporter instead.
+The Agent Sandbox SDK emits its own spans when you pass `tracer_config=SandboxTracerConfig(enable_tracing=True, trace_service_name="<your-agent>")` to `SandboxClient` (from `k8s_agent_sandbox.models`). It needs the extra, `pip install "k8s-agent-sandbox[tracing]==1.0.10"`; without it the SDK only logs `OpenTelemetry not installed`. Its exporter speaks **gRPC**, so point it at port 4317: `OTEL_EXPORTER_OTLP_ENDPOINT=http://opentelemetry-collector.monitoring.svc.cluster.local:4317`. If the rest of your app exports over HTTP, set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` per exporter instead.

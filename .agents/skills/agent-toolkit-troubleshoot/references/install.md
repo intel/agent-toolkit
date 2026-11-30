@@ -16,13 +16,13 @@ sed 's/\x1b\[[0-9;]*m//g' "$log" | awk '{l[NR]=$0} END{for(i=1;i<=NR;i++) if(l[i
 - A `fatal:` followed by `...ignoring` is harmless. Kubespray probes things on a fresh install (`etcd --version`, `calicoctl.sh get ...`).
 - `FAILED - RETRYING: ... (N retries left)` is polling.
 - `the output has been hidden due to the fact that 'no_log: true'` hides secret-handling tasks. Debug them from the pod side (logs, Secret present or not). Never turn `no_log` off.
-- `ES_LOG_LEVEL=debug ./es_auto_installer.sh install ...` gives verbose Ansible output (`-vvv`). That log holds secrets in plain text, even from `no_log` tasks: the `EXEC` lines of the model deploy carry the LiteLLM master key and `HF_TOKEN`. Never share a debug log, leave out its `EXEC` lines when you read it (`grep -v '> EXEC '`), and delete it when done.
+- `TKM_LOG_LEVEL=debug ./toolkit_manager.sh install ...` gives verbose Ansible output (`-vvv`). That log holds secrets in plain text, even from `no_log` tasks: the `EXEC` lines of the model deploy carry the LiteLLM master key and `HF_TOKEN`. Never share a debug log, leave out its `EXEC` lines when you read it (`grep -v '> EXEC '`), and delete it when done.
 
 ## Before or at the start of the install
 
 ### INS-1 `configure` refuses: `Refusing: stdin is not a terminal and --force was not passed.`
 - **Why:** `configure` asks for confirmation and needs a terminal. Some versions also reject `configure --force`.
-- **Fix:** the user runs `./es_auto_installer.sh configure` in a real terminal **(changes the cluster)**. Check whether the version accepts `--force`: `./es_auto_installer.sh --help | grep -n configure`.
+- **Fix:** the user runs `./toolkit_manager.sh configure` in a real terminal **(changes the cluster)**. Check whether the version accepts `--force`: `./toolkit_manager.sh --help | grep -n configure`.
 
 ### INS-2 Preflight: `No internet connectivity — cannot reach https://google.com ...`
 - **Fix:** set `http_proxy`, `https_proxy` and `no_proxy` in `env/<env>/global_config.yaml` **(changes the cluster)**. `no_proxy` needs `localhost`, `127.0.0.1`, the node IPs and subnet, the cluster service and pod CIDRs (`kubernetes_service_cidr`, `kubernetes_cluster_cidr`), `.<base_domain_name>`, `.svc` and `.cluster.local`. Always write the proxy URL with its port.
@@ -44,27 +44,27 @@ sed 's/\x1b\[[0-9;]*m//g' "$log" | awk '{l[NR]=$0} END{for(i=1;i<=NR;i++) if(l[i
 
 ## Kubernetes (Kubespray / kubeadm)
 
-### INS-6 `kubeadm init` times out: `wait-control-plane ... kube-apiserver check failed ... connection refused`
-- **Why:** the host has no systemd-resolved. Kubespray tells the kubelet to read `/run/systemd/resolve/resolv.conf`, which does not exist. The kubelet log shows `open /run/systemd/resolve/resolv.conf: no such file or directory`. About 16 minutes are lost before it fails.
+### INS-6 `kubeadm init` times out: `wait-control-plane ... kube-apiserver check failed ... connection refused` (release track)
+- **Why:** the host has no systemd-resolved. (On the main track the installer picks the kubelet's DNS file per node, so this does not happen.) Kubespray tells the kubelet to read `/run/systemd/resolve/resolv.conf`, which does not exist. The kubelet log shows `open /run/systemd/resolve/resolv.conf: no such file or directory`. About 16 minutes are lost before it fails.
 - **Check:** `systemctl is-active systemd-resolved; ls /run/systemd/resolve/resolv.conf`
-- **Fix:** add these two lines to `env/<env>/kubespray_extra.yml` (create it if missing), then `./es_auto_installer.sh teardown kubernetes --env <env>` and install again **(changes the cluster)**:
+- **Fix:** add these two lines to `env/<env>/kubespray_extra.yml` (create it if missing), then `./toolkit_manager.sh teardown kubernetes --env <env>` and install again **(changes the cluster)**:
   ```yaml
   kube_resolv_conf: "/etc/resolv.conf"
   resolvconf_mode: "none"
   ```
-  When only some nodes lack systemd-resolved, also set `upstream_dns_servers`. The toolkit's node readiness playbook writes all of these lines for you (INS-20); on the release track it runs at the start of every install.
+  When only some nodes lack systemd-resolved, also set `upstream_dns_servers`. The node readiness report at the start of `install` writes all of these lines for you.
 
 ### INS-7 Re-run after a failed kubeadm: `secrets is forbidden: User "kubernetes-admin" cannot create resource "secrets" ... "kube-system"`
 - **Why:** a half-initialised control plane (`/var/lib/kubelet/config.yaml` exists, but `env/<env>/kubeconfig.yaml` was never written).
-- **Fix:** `./es_auto_installer.sh teardown kubernetes --env <env>`, then `install` **(changes the cluster)**.
+- **Fix:** `./toolkit_manager.sh teardown kubernetes --env <env>`, then `install` **(changes the cluster)**.
 
 ### INS-8 `etcd : Configure | Ensure etcd is running` fails after an earlier teardown on the same host
 - **Check:** `sudo journalctl -u etcd -n 50 --no-pager; ls /var/lib/etcd`
 - **Fix:** `teardown kubernetes` again (twice has been needed), then reinstall **(changes the cluster; rebuilds the cluster)**.
 
-### INS-9 `ERROR: kubectl missing. Run './es_auto_installer.sh configure' ...` after a teardown
-- **Why:** on SSH or multi-node installs, the Kubespray reset deletes `/usr/local/bin/kubectl` and `helm`.
-- **Fix:** the user runs `./es_auto_installer.sh configure` again **(changes the cluster)**.
+### INS-9 `kubectl missing. Run './toolkit_manager.sh configure' or install it manually.` after a teardown
+- **Why:** the Kubespray reset deletes `/usr/local/bin/kubectl` and `helm` on SSH or multi-node installs. `teardown kubernetes` reinstalls them right after the reset, so this means an older checkout, a reset run by hand, or a teardown that stopped half-way.
+- **Fix:** the user runs `./toolkit_manager.sh configure` again **(changes the cluster)**.
 
 ### INS-10 `No such file or directory: b'.../.kubespray/venv/bin/pip3'`
 - **Why:** the checkout was moved or renamed; the Kubespray virtualenv is not relocatable.
@@ -80,7 +80,7 @@ sed 's/\x1b\[[0-9;]*m//g' "$log" | awk '{l[NR]=$0} END{for(i=1;i<=NR;i++) if(l[i
 - **Why:** the hint is generic. Look at the model's real error: `grep -n 'Deploy solution-requested default models' -A30 "$log"`. Common causes are memory (INS-13), CPU placement (INS-14) or a gated model (INS-15).
 
 ### INS-13 Not enough memory for the default models
-- **Why:** the default install requests about 131 GiB: `qwen2-5-coder-14b` 96 GiB, the `qwen3guard` guard model 16 GiB, and about 19 GiB for the rest. A 128 GB node does not fit it.
+- **Why:** the default install requests about 139 GiB: `qwen2-5-coder-14b` 96 GiB, the `qwen3guard` guard model 24 GiB, and about 19 GiB for the rest. A 128 GB node does not fit it.
 - **Check:** `kubectl get pods -n llm-inference`; `kubectl describe node | grep -A8 'Allocated resources'`.
 - **Fix:** before installing, set `llm_services_autodeploy_models: ["qwen2-5-coder-7b"]` (64 GiB) in `env/<env>/config.agent-toolkit.yaml` **(changes the cluster)**.
 
@@ -93,9 +93,9 @@ sed 's/\x1b\[[0-9;]*m//g' "$log" | awk '{l[NR]=$0} END{for(i=1;i<=NR;i++) if(l[i
 - **Fix:** `export HF_TOKEN=<token>` in the shell that runs `install` or `./model-manager`, then deploy again **(changes the cluster)**. The token must have access to that repository on Hugging Face. Never echo the token.
 
 ### INS-16 Langfuse web keeps restarting on NFS storage: `Dirty database version ... Applying clickhouse migrations failed`
-- **Why:** the liveness probe (60 s on the main track) kills the first-start migrations on slow storage. The release track raised it to 600 s.
+- **Why:** the first start runs the ClickHouse migrations, and on slow storage a short liveness probe kills them half-way. Current inference revisions wait 600 s; older main-track revisions waited 60 s.
 - **Check:** `kubectl get deploy langfuse-web -n langfuse -o jsonpath='{.spec.template.spec.containers[0].livenessProbe.initialDelaySeconds}'`
-- **Fix:** there is no verified recovery for a database left dirty. Report it, and prefer local storage for first installs on the main track.
+- **Fix:** there is no verified recovery for a database left dirty. Report it. With an older inference revision, update it (`init agent-toolkit --upgrade`) before a first install on NFS.
 
 ## Toolkit layer
 
@@ -107,19 +107,19 @@ Component-level failures (Agent Sandbox, Kata, OpenShell, Redis, pgvector, KubeR
 - **Fix:** update the Toolkit Manager checkout (`git pull`) **(changes the cluster)**, or ask its maintainers to fix the pin.
 
 ### INS-18 `Layer 'agent-toolkit' was provisioned at '<old>' but repos.agent-toolkit.yaml now pins '<new>'. Re-run with --upgrade...`
-- **Fix:** `./es_auto_installer.sh init agent-toolkit --upgrade --env <env>` **(changes the cluster)**. It refuses when `ext/` has local changes, and it reports new config keys but does not add them to your env files.
+- **Fix:** `./toolkit_manager.sh init agent-toolkit --upgrade --env <env>` **(changes the cluster)**. It refuses when `ext/` has local changes, and it reports new config keys but does not add them to your env files.
 
 ### INS-19 Re-running `init` prints `WARN: exists, skipping: ...`
 - **Why:** env files are seeded once and never overwritten.
 - **Fix:** add new keys by hand **(changes the cluster)**. Compare with this repo's `config.yaml` to see what is new.
 
-### INS-20 The node readiness report is missing (main track)
-- **Why:** on the main track, `install` does not run the toolkit's node preflight, and `node_preflight_enabled` is not read.
-- **Fix:** run it by hand, with the user's OK **(changes the cluster)**. It runs with sudo on the nodes (add `-K` if sudo needs a password; then the user runs it), writes a temporary results file in `/tmp` on each node, and may create or edit `env/<env>/kubespray_extra.yml` to fix the kubelet DNS file. It checks only the hosts already in `inventory/hosts.yaml`.
+### INS-20 The node readiness report
+- **Where:** `install` runs it at the start (`node_preflight_enabled`, report only, capped at 5 minutes). Reports: `env/<env>/logs/health-report-latest.{txt,json,html}`; the run output is in `env/<env>/logs/preflight-check.log`.
+- It checks time sync, the kubelet DNS file, unfinished Kubernetes installs, node connection, swap, disk headroom, gateway reachability and external DNS, and prints a fix hint for each. It may create or edit `env/<env>/kubespray_extra.yml` to fix the kubelet DNS file.
+- **Run it on its own**, with the user's OK **(changes the cluster)**: it runs with sudo on the nodes (add `-K` if sudo needs a password; then the user runs it).
   ```bash
   .venv/bin/ansible-playbook -i env/<env>/inventory/hosts.yaml ext/enterprise.agent-toolkit/playbooks/preflight-check.yml
   ```
-  Reports: `env/<env>/logs/health-report-latest.{txt,json,html}`. It checks time sync, the kubelet DNS file, unfinished Kubernetes installs, node connection, swap, disk headroom, gateway reachability and external DNS, and prints a fix hint for each.
 
 ## Multi-node and remote installs
 
@@ -134,13 +134,13 @@ Component-level failures (Agent Sandbox, Kata, OpenShell, Redis, pgvector, KubeR
 
 ### INS-23 `init --env <name>` for a remote install seeds a localhost inventory
 - **Why:** `inventory/hosts.yaml` is generated from `nodes.yaml` by `install`. Until then it lists only the installer host.
-- **Fix:** list the nodes in `env/<env>/nodes.yaml` (`nodes_control_plane`, plus `nodes_workers` for dedicated workers) **(changes the cluster)**. A node readiness report (INS-20) run before the first install still checks only the installer host; run the per-node checks in the agent-toolkit-install skill (`references/prerequisites.md`) on the other nodes.
+- **Fix:** list the nodes in `env/<env>/nodes.yaml` (`nodes_control_plane`, plus `nodes_workers` for dedicated workers) **(changes the cluster)**. The node readiness report at the start of the first `install` renders the inventory from `nodes.yaml` first, so it checks every node.
 
 ### INS-24 Adding a node to a running cluster
-- Not supported. List every node before the first install.
+- Use `add-node` and `remove-node` after editing `env/<env>/nodes.yaml` (`./toolkit_manager.sh --help` lists their flags; `--dry-run` shows the change first) **(changes the cluster)**. Not yet validated with the toolkit; say so to the user.
 
 ### INS-25 `fs.inotify.max_user_instances` is 128 on workers
-- See KATA-2 in `components.md`. On the main track the installer raises it on the installer host only.
+- Kubespray sets 8192 (and `max_user_watches` 1048576) on every node. A lower value means an older Toolkit Manager checkout, or a value overridden in `env/<env>/kubespray_extra.yml`. See KATA-2 in `components.md`.
 
 ## Teardown and re-install
 
@@ -149,11 +149,11 @@ Component-level failures (Agent Sandbox, Kata, OpenShell, Redis, pgvector, KubeR
 
 ### INS-27 A component that is switched off cannot be torn down
 - **Why:** the enable switches filter teardown too. Setting `<component>_enabled: false` and re-running install does not remove anything.
-- **Fix:** `./es_auto_installer.sh teardown <component> --env <env> -- -e <component>_enabled=true`, then set the switch to `false` **(deletes data: the component's namespace, volumes and credentials)**.
+- **Fix:** `./toolkit_manager.sh teardown <component> --env <env> -- -e <component>_enabled=true`, then set the switch to `false` **(deletes data: the component's namespace, volumes and credentials)**.
 
 ### INS-28 `teardown infrastructure` after a failed install stops at `vllm_sr | List LLMInferenceServices`: `Invalid kube-config file. No configuration found.`
-- **Why (only with `vllm_sr_enabled: true`):** the semantic-router teardown needs a working cluster API. The release track guards against this in newer inference revisions; the main track does not.
-- **Fix:** add `--skip vllm_sr` to the teardown (untested workaround) **(changes the cluster)**.
+- **Why (only with `vllm_sr_enabled: true`, older inference revisions):** the semantic-router teardown needed a working cluster API. Current revisions skip it (task `vllm_sr | teardown | No cluster — skip`).
+- **Fix:** update the inference revision, or add `--skip vllm_sr` to the teardown (untested workaround) **(changes the cluster)**.
 
 ### INS-29 After teardown, ports 80 and 443 on the node are dead
 - **Why:** kube-proxy's nftables rules survive the reset.

@@ -31,7 +31,7 @@ litellm_allowed_namespaces:
 Then apply from the Toolkit Manager root:
 
 ```bash
-./es_auto_installer.sh install litellm --only --env <env>
+./toolkit_manager.sh install litellm --only --env <env>
 ```
 
 The LiteLLM access policies are applied on every run, so no reconcile flag is needed. Check: `kubectl get authorizationpolicy litellm-ingress -n litellm -o jsonpath='{.spec.rules[*].from[*].source.namespaces}'`.
@@ -50,16 +50,15 @@ copy_secret() {  # copy_secret <name> <from-ns> <to-ns>   (needs jq)
 }
 copy_secret redis-stack-server-credentials redis <agent-ns>
 copy_secret pgvector-credentials pgvector <agent-ns>
-copy_secret sandbox-router-auth agent-sandbox-system <agent-ns>
 ```
 
 For LiteLLM, mint a virtual key for the agent and store only that key: `litellm.md` puts it straight into Secret `<agent>-litellm` in `<agent-ns>`. Never copy `litellm-master-key`.
 
-Copies do not follow changes. After a component is torn down and reinstalled (new password or token), copy again.
+Copies do not follow changes. After a component is torn down and reinstalled (new password), copy again.
 
 ## 4. Sandbox access (only if the agent uses Agent Sandbox) **(changes the cluster)**
 
-Create the Role and RoleBinding in `sandbox.md` for the agent's ServiceAccount.
+Create the Role and RoleBinding in `sandbox.md` for the agent's ServiceAccount. The agent sends that ServiceAccount's own token to the router; there is no Secret to copy.
 
 ## Who can reach what
 

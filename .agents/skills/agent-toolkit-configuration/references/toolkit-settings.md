@@ -8,7 +8,7 @@ All keys below go in `env/<env>/config.agent-toolkit.yaml` unless the table says
 
 | Key | Default | Meaning and when to change |
 |---|---|---|
-| `node_preflight_enabled` | `true` | Release track: node readiness report at the start of `install` (report only, capped at 5 minutes); turn off for CI or a slow SSH fan-out. Main track: nothing reads it. Run the report by hand instead (agent-toolkit-install skill, step 5). |
+| `node_preflight_enabled` | `true` | Node readiness report at the start of `install` (report only, capped at 5 minutes); turn off for CI or a slow SSH fan-out. |
 | `auth_type` | `litellm_vkey` | API access mode. `litellm_vkey` = LiteLLM with virtual keys (what the toolkit needs). `jwt` = Keycloak tokens straight to the AI gateway, with no LiteLLM, guardrail, hybrid router, Langfuse or OpenShell provider. Main track only; see "Auth switch" in `../SKILL.md`. |
 | `guardrails_enabled` | on with LiteLLM | Content-safety guard on every LiteLLM request. Fail-closed, and adds the `qwen3guard` CPU model. Set `false` to save CPU or for latency tests. How to apply on or off differs by track; see `../SKILL.md` section 4. |
 | `hybrid_router_enabled` | `true` | Publishes the LiteLLM model `hybrid-router`. Changes on an installed LiteLLM need `-- -e litellm_reconcile=true`. |
@@ -23,7 +23,7 @@ All keys below go in `env/<env>/config.agent-toolkit.yaml` unless the table says
 | `pgvector_database`, `pgvector_username` | `agentdb`, `agentuser` | Before first install. Changing them later breaks validation (`role ... does not exist`). |
 | `pgvector_storage_size` | `20Gi` | Before first install. |
 | `agent_sandbox_namespace` | `agent-sandbox-system` | **Do not change.** The upstream manifests and templates hard-code it. |
-| `agent_sandbox_version` | `v0.5.0` | Upstream Agent Sandbox release. Clients must use the same SDK version. Delete `/tmp/agent-sandbox-router.yaml` on the installer host before upgrading. |
+| `agent_sandbox_version` | `v1.0.10` | Upstream Agent Sandbox release. Clients must use the same SDK version. Delete the `/tmp/agent-sandbox-router-*` files on the installer host before upgrading. |
 | `openshell_enabled` | `false` | Policy-enforced sandboxes. Needs `agent_sandbox_enabled: true`. With Istio it also lets every pod in the cluster reach LiteLLM's port. |
 | `openshell_oidc_issuer` | `""` | Empty = single admin through `kubectl port-forward`. OIDC is not validated. |
 | `litellm_allow_pod_network` | follows `openshell_enabled` | Admits the pod network on LiteLLM's port. On a bring-your-own cluster also set `kubernetes_cluster_cidr` to the real pod CIDR. |
@@ -50,7 +50,7 @@ Add these to `env/<env>/config.agent-toolkit.yaml` only when needed. Check the e
 |---|---|
 | Redis | `redis_stack_auth_enabled` (`true`) |
 | pgvector | `pgvector_storage_class`, `pgvector_resources`, `pgvector_parameters` (for example `{max_connections: 600}`) |
-| Agent Sandbox | `agent_sandbox_python_warm_pool_size` (5; 0 disables the pool), `kata_warm_pool_size` (1), `agent_sandbox_router_image`, `agent_sandbox_python_runtime_image`, `agent_sandbox_core_manifest_url`, `agent_sandbox_extensions_manifest_url`, `agent_sandbox_router_manifest_url` (mirrors for air-gapped sites) |
+| Agent Sandbox | `agent_sandbox_python_warm_pool_size` (5; 0 disables the pool), `kata_warm_pool_size` (1), `agent_sandbox_router_image`, `agent_sandbox_python_runtime_image`, `agent_sandbox_manifest_url`, `agent_sandbox_router_manifest_base_url`, `agent_sandbox_router_manifests` (mirrors for air-gapped sites) |
 | OpenShell | `openshell_release_name`, `openshell_workspace_storage_class`, `openshell_sandbox_egress_cidrs`, `openshell_sandbox_dns_cidrs`, `openshell_upstream_proxy_cidrs`, `openshell_genai_key_models` (`[]` = all models), `openshell_genai_key_max_budget` (50) |
 | KubeRay | `kuberay_worker_replicas` / `kuberay_worker_min_replicas` / `kuberay_worker_max_replicas` (2 / 1 / 4), head and worker CPU and memory, `kuberay_dashboard_enabled`, `kuberay_dashboard_basic_auth` |
 

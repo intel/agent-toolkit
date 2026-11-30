@@ -15,7 +15,7 @@ The non-secret config map `litellm-credentials` in `litellm` names this install'
 
 Path mode with the toolkit default `litellm_public_paths: []` may publish no API route at all on the main track (untested). If `https://<base_domain_name>/litellm/v1/models` redirects to a sign-in page, set `litellm_public_paths` to the API paths (agent-toolkit-configuration skill).
 
-From outside, trust the gateway CA when TLS is self-signed: `env/<env>/logs/ai-solutions-ca.crt` under the Toolkit Manager root. Pass it to curl with `--cacert`, or to Python with `REQUESTS_CA_BUNDLE` / `SSL_CERT_FILE`.
+From outside, trust the gateway CA when TLS is self-signed: `env/<env>/logs/toolkit-manager-ca.crt` under the Toolkit Manager root. Pass it to curl with `--cacert`, or to Python with `REQUESTS_CA_BUNDLE` / `SSL_CERT_FILE`.
 
 ## Keys
 
@@ -26,7 +26,7 @@ Mint a virtual key and store it as Secret `<agent>-litellm` in the agent's names
 
 ```bash
 MK=$(kubectl get secret litellm-master-key -n litellm -o jsonpath='{.data.master_key}' | base64 -d)
-KEY=$(curl -s --cacert env/<env>/logs/ai-solutions-ca.crt "https://litellm.<base_domain_name>/key/generate" \
+KEY=$(curl -s --cacert env/<env>/logs/toolkit-manager-ca.crt "https://litellm.<base_domain_name>/key/generate" \
   -H "Authorization: Bearer $MK" -H 'Content-Type: application/json' \
   -d '{"key_alias":"<agent>","models":["<model>"],"max_budget":10,"duration":"30d"}' | jq -ej .key) &&
   printf %s "$KEY" | kubectl create secret generic <agent>-litellm -n <agent-ns> --from-file=OPENAI_API_KEY=/dev/stdin

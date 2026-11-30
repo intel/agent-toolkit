@@ -1,9 +1,9 @@
 ---
 name: agent-toolkit-components
-description: Connect agent code to the components of an installed Intel Agent Toolkit. Covers the LiteLLM endpoint and per-agent virtual keys, Redis Stack and pgvector memory, Agent Sandbox code execution (Python SDK, router token, RBAC, Kata microVMs), OpenShell policy sandboxes, KubeRay, Langfuse tracing and OpenTelemetry. Use when writing or deploying an agent (LangGraph, CrewAI, OpenAI SDK or custom) against the toolkit, wiring credentials into a pod, giving a new namespace access to the toolkit services, or when agent code gets connection resets, 401s, WRONGPASS, vector dimension errors or sandbox SDK timeouts.
+description: Connect agent code to the components of an installed Intel® Agent Toolkit. Use when someone says "connect my agent to the toolkit", "give my LangGraph agent a key", "use Redis or pgvector for memory", "run code in a sandbox", "deploy my agent in its own namespace", or reports connection resets, 401s, WRONGPASS, vector dimension errors or sandbox SDK timeouts. Covers the LiteLLM endpoint and per-agent virtual keys, Redis Stack and pgvector memory, Agent Sandbox code execution (Python SDK, ServiceAccount token, RBAC, Kata microVMs), OpenShell policy sandboxes, KubeRay, Langfuse tracing and OpenTelemetry, for LangGraph, CrewAI, the OpenAI SDK or custom agents.
 ---
 
-# Use the Intel Agent Toolkit components from agent code
+# Use the Intel® Agent Toolkit components from agent code
 
 ## 1. See what is installed
 
@@ -20,7 +20,7 @@ A component that was never installed has no namespace. One switched off after in
 | LiteLLM (OpenAI API) | `http://litellm.litellm.svc.cluster.local:4000/v1` | Mint a virtual key with `litellm-master-key` (litellm) → `master_key` |
 | Redis Stack | `redis-stack-server.redis.svc.cluster.local:6379` | `redis-stack-server-credentials` (redis) → `REDIS_URL` |
 | pgvector | `pgvector.pgvector.svc.cluster.local:5432`, db `agentdb` | `pgvector-credentials` (pgvector) → `DATABASE_URL`, `POSTGRES_DSN` |
-| Agent Sandbox router | `http://sandbox-router-svc.agent-sandbox-system.svc.cluster.local:8080` | `sandbox-router-auth` (agent-sandbox-system) → `ROUTER_AUTH_TOKEN` |
+| Agent Sandbox router | `http://sandbox-router-svc.agent-sandbox-system.svc.cluster.local:8080` | A ServiceAccount token, checked by TokenReview: the pod's own token, or `kubectl create token <sa> -n <ns>` |
 | OpenShell gateway | `openshell.openshell-system.svc.cluster.local:8080` (mTLS, through the CLI) | `openshell-client-tls` (openshell-system), full admin |
 | Ray | `ray://ray-cluster-head-svc.ray-system.svc.cluster.local:10001` | Dashboard: `ray-dashboard-auth` (ray-system) |
 | Langfuse | `http://langfuse-web.langfuse.svc.cluster.local:3000` | `langfuse-api-keys` (litellm) → `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` |
@@ -44,7 +44,7 @@ Steps marked **(changes the cluster)** in the references create or change object
 |---|---|
 | LiteLLM: keys, URLs, model names, guardrail responses | `references/litellm.md` |
 | Redis and pgvector: URLs, schema, the 1536-dimension tables | `references/memory.md` |
-| Agent Sandbox and Kata: SDK code, RBAC, router token, isolation | `references/sandbox.md` |
+| Agent Sandbox and Kata: SDK code, RBAC, router authentication, isolation | `references/sandbox.md` |
 | OpenShell: CLI, sandboxes, allowed binaries | `references/openshell.md` |
 | KubeRay, Langfuse, OpenTelemetry | `references/ray-and-tracing.md` |
 
@@ -52,7 +52,7 @@ Steps marked **(changes the cluster)** in the references create or change object
 
 - One virtual key per agent, limited to its models, with a budget. Never give agent code the master key.
 - Mount credentials from Secrets (`secretKeyRef`). Never paste them into code, chat or logs.
-- Tearing a component down and installing it again makes new credentials: Redis and pgvector passwords, the router token, OpenShell certificates and key, and the Ray dashboard password. Re-read or re-copy them afterwards. A plain re-run of install keeps them, and LiteLLM virtual keys survive both.
+- Tearing a component down and installing it again makes new credentials: Redis and pgvector passwords, OpenShell certificates and key, and the Ray dashboard password. Re-read or re-copy them afterwards. A plain re-run of install keeps them, and LiteLLM virtual keys survive both.
 - Code inside an Agent Sandbox reaches only the public internet. It cannot reach LiteLLM, Redis, pgvector, cluster DNS or the Kubernetes API, by design. Pass data in and out through the SDK.
 - Behind a proxy, set `NO_PROXY=.svc,.cluster.local,localhost,127.0.0.1` in agent pods.
 - Use model names from `GET /v1/models`, not from examples.
@@ -68,7 +68,7 @@ Steps marked **(changes the cluster)** in the references create or change object
 | `expected 1536 dimensions, not N` | The pre-created pgvector tables are 1536-d | Create a table with your dimension |
 | Sandbox SDK `TimeoutError("Could not resolve sandbox name from claim ...")`, `SandboxWarmPoolNotFoundError`, or 403 `... in the namespace "default"` | Wrong namespace (the SDK default is `default`) or wrong warm pool name | `namespace="agent-sandbox-system"`, `warmpool="python-pool"` |
 | Sandbox SDK 403 `cannot create resource "sandboxclaims"` | No RBAC for the pod's ServiceAccount | Role in `references/sandbox.md` |
-| `SandboxRequestError` with `status_code` 401 | Missing or old router token | `Authorization: Bearer <ROUTER_AUTH_TOKEN>` |
+| `SandboxRequestError` with `status_code` 401 | No ServiceAccount token, an expired one, or one made with `--audience` | `extra_headers={"Authorization": f"Bearer {token}"}` with the pod's token; `references/sandbox.md` |
 | OpenShell `policy_denied` | The calling program is not in the provider's `binaries` | `references/openshell.md` |
 
 Anything else: use the agent-toolkit-troubleshoot skill.

@@ -1,16 +1,16 @@
 ---
 name: agent-toolkit-troubleshoot
-description: Diagnose and fix Intel Agent Toolkit problems. Covers failed installs or teardowns (es_auto_installer.sh, Kubespray, kubeadm, preflight), unhealthy components (Agent Sandbox, Kata, OpenShell, Redis, pgvector, KubeRay, Keycloak realm), LiteLLM errors (401, 403, 400 invalid model, 500 guardrail blocks, 413, timeouts), model pods Pending, OOMKilled or never Ready, mesh connection resets, and client access (DNS, proxy, self-signed CA, LiteLLM UI). Starts with the installer's validate command, a short set of read-only kubectl checks and the install log, then matches the symptom to a catalog of known failures with the exact check and fix. Use when anything in the stack fails or behaves unexpectedly.
+description: Diagnose and fix Intel® Agent Toolkit problems. Use when someone says "my install fails", "teardown is stuck", "health check my toolkit", "LiteLLM returns 401", "my model never gets Ready", "my agent gets connection reset", "the sandbox returns 401" or "I cannot open the LiteLLM UI", or when anything in the stack fails or behaves unexpectedly. Covers failed installs or teardowns (toolkit_manager.sh, Kubespray, kubeadm, preflight), unhealthy components (Agent Sandbox, Kata, OpenShell, Redis, pgvector, KubeRay, Keycloak realm), LiteLLM errors (401, 403, 400 invalid model, 500 guardrail blocks, 413, timeouts), model pods Pending, OOMKilled or never Ready, mesh connection resets, and client access (DNS, proxy, self-signed CA, LiteLLM UI). Starts with the installer's validate command, a short set of read-only kubectl checks and the install log, then matches the symptom to a catalog of known failures with the exact check and fix.
 ---
 
-# Troubleshoot Intel Agent Toolkit
+# Troubleshoot Intel® Agent Toolkit
 
 Diagnose read-only first. In the references, fixes that change the cluster, a host or an env file are marked **(changes the cluster)**, and fixes that lose data are marked **(deletes data)**. Show the command and get the user's OK first, and explicit confirmation for data loss. Never print secret values.
 
 ## 1. Get the facts
 
 1. Find `<root>`, `<env>` and the track (`AGENTS.md`).
-2. Check health. From `<root>`, `./es_auto_installer.sh validate agent-toolkit --env <env>` checks each installed component. It changes nothing lasting, but it sends one test request through LiteLLM and, on NFS, creates and deletes a probe volume, so tell the user first. Then run these read-only checks, which cover what `validate` does not:
+2. Check health. From `<root>`, `./toolkit_manager.sh validate agent-toolkit --env <env>` checks each installed component. It changes nothing lasting, but it sends one test request through LiteLLM and, on NFS, creates and deletes a probe volume, so tell the user first. Then run these read-only checks, which cover what `validate` does not:
    ```bash
    export KUBECONFIG=<root>/env/<env>/kubeconfig.yaml                   # first: an inherited KUBECONFIG may point at another cluster
    kubectl get nodes; kubectl get pvc -A | grep -v Bound                 # nodes Ready, volumes Bound
@@ -45,14 +45,14 @@ Search the references for the exact error text first, for example `grep -rn 'too
 | Symptom | Cause | Entry |
 |---|---|---|
 | Preflight `No internet connectivity`, or kubectl `Forbidden` | Proxy not set in `global_config.yaml`, or `no_proxy` too narrow | INS-2, NET-2 |
-| Model pod Pending, or the install fails at the default model | The default install needs about 131 GiB of memory | INS-13 |
+| Model pod Pending, or the install fails at the default model | The default install needs about 139 GiB of memory | INS-13 |
 | `The connection to the server localhost:8080 was refused` | `KUBECONFIG` not exported | NET-3 |
 | Re-install fails with `secrets is forbidden` at `kubeadm token create` | Half-built cluster from an earlier failure | INS-7 |
 | LiteLLM 400, 401, 403 or 429 about a key | Over budget, expired, model not allowed, or invalid key; read `error.type` in the body | LLM-1 |
-| `kubeadm init` times out after about 16 minutes | No systemd-resolved on the host | INS-6 |
+| `kubeadm init` times out after about 16 minutes (release track) | No systemd-resolved on the host | INS-6 |
 | `https://litellm.<domain>` does not open | DNS or hosts entry, proxy, self-signed CA, or the UI URL | NET-1, LLM-7 |
 | HTTP 500 `Blocked by the content-safety guardrail: ...` | Usually a correct block; or the guard model is not Ready | GRD-1, GRD-2 |
-| Agent gets connection reset, or the sandbox SDK fails with 401 or 403 | Namespace not in the mesh or not allowed; router token; RBAC | NET table, SBX-5, SBX-6 |
+| Agent gets connection reset, or the sandbox SDK fails with 401 or 403 | Namespace not in the mesh or not allowed; ServiceAccount token; RBAC | NET table, SBX-5, SBX-6 |
 | Docker images on the node are gone | Kubespray removes Docker | INS-4 |
 | Multi-node: Kata fails on workers, or preflight FAILs | `ansible_connection` missing, or time not in sync | INS-21, INS-22 |
 

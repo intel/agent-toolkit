@@ -6,18 +6,18 @@ All commands run from the Toolkit Manager root. `--env <env>` defaults to `local
 
 | Goal | Command |
 |---|---|
-| Full install, or re-apply settings (safe to re-run) | `./es_auto_installer.sh install agent-toolkit --env <env>` |
-| Only the toolkit layer, without the layers below or the dependency pull | `./es_auto_installer.sh install agent-toolkit --only --env <env>` |
-| One component | `./es_auto_installer.sh install <component> --only --env <env>` (`redis_stack`, `pgvector`, `agent_sandbox`, `openshell`, `kuberay`, `keycloak_agent_config`, `litellm`, `vllm_sr`, ...) |
+| Full install, or re-apply settings (safe to re-run) | `./toolkit_manager.sh install agent-toolkit --env <env>` |
+| Only the toolkit layer, without the layers below or the dependency pull | `./toolkit_manager.sh install agent-toolkit --only --env <env>` |
+| One component | `./toolkit_manager.sh install <component> --only --env <env>` (`redis_stack`, `pgvector`, `agent_sandbox`, `openshell`, `kuberay`, `keycloak_agent_config`, `litellm`, `vllm_sr`, ...) |
 | Skip some components or layers | `--skip a,b` |
 | Pass a variable for one run (wins over every file) | `... -- -e key=value` |
-| Check health | `./es_auto_installer.sh validate agent-toolkit --env <env>` (add `--only` for the toolkit layer alone) |
-| Show nodes, pods and URLs | `./es_auto_installer.sh status --env <env>` |
-| List components and layers | `./es_auto_installer.sh show` |
-| Verbose output | `ES_LOG_LEVEL=debug ./es_auto_installer.sh ...`. The log then holds the LiteLLM master key and `HF_TOKEN` in plain text: never share it, and delete it when done. |
-| Node readiness report (main track; runs with sudo, may write `env/<env>/kubespray_extra.yml`) | `.venv/bin/ansible-playbook -i env/<env>/inventory/hosts.yaml ext/enterprise.agent-toolkit/playbooks/preflight-check.yml` (add `-K` if sudo needs a password) |
+| Check health | `./toolkit_manager.sh validate agent-toolkit --env <env>` (add `--only` for the toolkit layer alone) |
+| Show nodes, pods and URLs | `./toolkit_manager.sh status --env <env>` |
+| List components and layers | `./toolkit_manager.sh show` |
+| Verbose output | `TKM_LOG_LEVEL=debug ./toolkit_manager.sh ...`. The log then holds the LiteLLM master key and `HF_TOKEN` in plain text: never share it, and delete it when done. |
+| Node readiness report (runs at the start of `install`; on its own: runs with sudo, may write `env/<env>/kubespray_extra.yml`) | `.venv/bin/ansible-playbook -i env/<env>/inventory/hosts.yaml ext/enterprise.agent-toolkit/playbooks/preflight-check.yml` (add `-K` if sudo needs a password) |
 
-`./es_auto_installer.sh --help` lists the actions and flags of the installed version.
+`./toolkit_manager.sh --help` lists the actions and flags of the installed version.
 
 Logs: `env/<env>/logs/<action>-<target>-<timestamp>.log`, one per run, newest 30 kept.
 
@@ -38,15 +38,15 @@ Observed in validation runs (single node, behind a proxy); expect variation with
 
 ## After install
 
-1. `kubectl get llminferenceservices -n llm-inference` (OVMS models: `inferenceservices`), until every model is Ready. The install finishes even when a model is still loading after its wait (15 minutes by default); the log at the default level does not show it, and the summary lists the model under "Succeeded".
-2. `./es_auto_installer.sh validate agent-toolkit --env <env>`. It sends one test request through LiteLLM and, on NFS, creates and deletes a probe volume, so tell the user first.
+1. `kubectl get llminferenceservices -n llm-inference` (OVMS models: `inferenceservices`), until every model is Ready. The install waits for the guard and default models (15 minutes each by default) and fails if one is not Ready by then; other models can still be loading.
+2. `./toolkit_manager.sh validate agent-toolkit --env <env>`. It sends one test request through LiteLLM and, on NFS, creates and deletes a probe volume, so tell the user first.
 3. The read-only health checks in the agent-toolkit-troubleshoot skill (step 1), for what `validate` does not cover: restarting pods, mesh labels, the gateway address and client name resolution.
 4. Client access: map these names under `.<base_domain_name>` to the gateway IP:
    - always: `litellm`, `langfuse`, `grafana`
    - main track: also `litellm-ui` and `keycloak`
    - with KubeRay: `ray`; with the semantic router: `vllm-sr`
 
-   `kubectl get httproute -A -o jsonpath='{range .items[*]}{.spec.hostnames}{"\n"}{end}' | sort -u` lists every published host. Trust `env/<env>/logs/ai-solutions-ca.crt`. See the agent-toolkit-troubleshoot skill (`references/network.md`) for the exact commands.
+   `kubectl get httproute -A -o jsonpath='{range .items[*]}{.spec.hostnames}{"\n"}{end}' | sort -u` lists every published host. Trust `env/<env>/logs/toolkit-manager-ca.crt`. See the agent-toolkit-troubleshoot skill (`references/network.md`) for the exact commands.
 5. Wire agents: agent-toolkit-components skill.
 
 ## Re-running install
@@ -54,7 +54,7 @@ Observed in validation runs (single node, behind a proxy); expect variation with
 - Re-running is the way to resume after a fix. Completed steps are skipped.
 - LiteLLM is skipped when its release exists. Apply LiteLLM changes with `-- -e litellm_reconcile=true`.
 - Helm-based platform components (cert-manager, Istio, Envoy Gateway, Keycloak, observability, CloudNativePG) are also skipped when their release exists, and they have no reconcile switch. Changing them means a teardown of that component and a reinstall **(deletes data)**. The teardown also removes every component that depends on it, in the layers above too. Never do it for `postgresql` (Keycloak, observability, LiteLLM keys and spend, Langfuse and every platform database go) or `cert_manager` (almost everything depends on it). See INS-11 in the agent-toolkit-troubleshoot skill.
-- A healthy re-run keeps the router token, the Redis and pgvector passwords and the OpenShell key.
+- A healthy re-run keeps the Redis and pgvector passwords and the OpenShell key.
 
 ## Teardown: what each target removes
 
@@ -71,16 +71,19 @@ Rules:
 - Only components that are switched **on** are torn down. To remove one that is switched off: `teardown <component> -- -e <component>_enabled=true` **(deletes data)**.
 - A toolkit teardown deletes the component namespaces and their volumes. Redis data, pgvector data and every toolkit credential are gone, and new ones are generated on reinstall.
 - Wait until `kubectl get ns` no longer shows the namespaces `Terminating` before reinstalling.
-- On SSH or multi-node installs, `teardown kubernetes` deletes `/usr/local/bin/kubectl` and `helm`. Run `configure` again afterwards.
+- `teardown kubernetes` reinstalls `kubectl` and `helm` after the reset. No need to run `configure` again.
 
 ## Updating
 
 - **Settings:** edit `env/<env>/` files and re-run install (agent-toolkit-configuration skill).
 - **Toolkit or inference code.** Ask the user before each step; they change checkouts.
   1. Update Toolkit Manager itself: `git -C <root> pull`. This can change the branches it pins in `configs/repos/repos.agent-toolkit.yaml`.
-  2. If a pin changed, `./es_auto_installer.sh init agent-toolkit --upgrade --env <env>` moves `ext/` to the new revision. It skips repos whose pin is unchanged (it prints `nothing to re-pin`), refuses if `ext/` has local changes, and reports new config keys without adding them.
+  2. If a pin changed, `./toolkit_manager.sh init agent-toolkit --upgrade --env <env>` moves `ext/` to the new revision. It skips repos whose pin is unchanged (it prints `nothing to re-pin`), refuses if `ext/` has local changes, and reports new config keys without adding them.
   3. For newer commits on an unchanged branch: `git -C <root>/ext/<repo> pull --ff-only`.
   4. Compare the env files with this repo's `config.yaml` for new keys, then re-run install.
+- **Two upgrades need more than a pin change:**
+  - OpenShell 0.0.x to 0.1.x has breaking changes and a manual migration (`docs/openshell.md`, "Upgrading from OpenShell 0.0.x").
+  - Agent Sandbox v0.5.0 to v1.0.10 renames the router Deployment to `sandbox-router`. Teardown deletes only the new name, so delete the old `sandbox-router-deployment` by hand **(changes the cluster)**.
 - **In-place upgrade from toolkit 1.1.0 (the classic `deploy-agentic-stack.sh` layout)** has not been tested. Install fresh.
 
 ## Record for support
@@ -91,4 +94,4 @@ git -C <root>/ext/enterprise.agent-toolkit log -1 --oneline
 git -C <root>/ext/enterprise.ai-inference log -1 --oneline
 ```
 
-The installer banner's version number is not enough. The pins are branches, so a fresh clone can get different code on different days, while an existing `ext/` stays where it was.
+The installer banner's version number is not enough. On `main` the pins are branches (`release-2.0` pins commits), so a fresh clone can get different code on different days, while an existing `ext/` stays where it was.

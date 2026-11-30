@@ -55,16 +55,16 @@ The provider profile allows only listed executables to reach LiteLLM: `charts/op
 
 Matching uses the **resolved** path: a venv's python resolves to its base interpreter, and listed symlinks are resolved when the policy loads (globs are not).
 
-- Error `policy_denied` or `binary ... not allowed in policy '_provider_genai_gateway'`: inside the sandbox, find the real path (`readlink -f "$(command -v node)"`), add it to `binaries`, then re-run `./es_auto_installer.sh install openshell --only` from the Toolkit Manager root **(changes the cluster)**. The profile is updated in place.
-- A placeholder in a request **body** (not a header) fails with `credential_injection_failed`.
+- Error `policy_denied` or `binary ... not allowed in policy '_provider_genai_gateway'`: inside the sandbox, find the real path (`readlink -f "$(command -v node)"`), add it to `binaries`, then re-run `./toolkit_manager.sh install openshell --only` from the Toolkit Manager root **(changes the cluster)**. The profile is updated in place.
+- OpenShell 0.0.116 only: a placeholder in a request **body** (not a header) fails with `credential_injection_failed`.
 - The default sandbox image is the community `base:latest`, which can change binary paths. Pin an image (`--from <image>`) for repeatable runs.
 
 ## Things to know
 
 - `kubectl exec` into a sandbox pod bypasses every policy and reaches the mounted admin certificate. Restrict `pods/exec`, and `get`/`list` on Secrets (the certificate is there too), in `openshell-sandboxes`.
-- Policy decisions are written inside the pod. Fluent Bit and Loki do not collect them; use `openshell logs`.
+- OpenShell 0.0.116 only: policy decisions are written inside the pod. Fluent Bit and Loki do not collect them; use `openshell logs`.
 - Reinstalling OpenShell issues new client certificates (old CLI configs stop working), a new LiteLLM key and a new provider.
-- If someone revokes the `openshell-sandboxes` key in LiteLLM while the Secret still exists, the installer does not mint a new one. Fix **(changes the cluster)**: `openshell provider delete genai-gateway`, `kubectl delete secret openshell-genai-key -n openshell-system`, then `./es_auto_installer.sh install openshell --only`.
+- If someone revokes the `openshell-sandboxes` key in LiteLLM while the Secret still exists, the installer does not mint a new one. Fix **(changes the cluster)**: `openshell provider delete genai-gateway`, `kubectl delete secret openshell-genai-key -n openshell-system`, then `./toolkit_manager.sh install openshell --only`.
 
 ## Inspect
 

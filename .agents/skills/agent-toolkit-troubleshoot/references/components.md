@@ -2,7 +2,7 @@
 
 Each entry: what you see, why it happens, how to confirm it (read-only), and the fix. Fixes that change the cluster, a host or an env file are marked **(changes the cluster)**; fixes that lose data are marked **(deletes data)**. Ask the user before running them, and get explicit confirmation for data loss.
 
-`--only` re-runs a single component without its dependencies. Run the installer from the Toolkit Manager root: `./es_auto_installer.sh install <component> --only --env <env>`.
+`--only` re-runs a single component without its dependencies. Run the installer from the Toolkit Manager root: `./toolkit_manager.sh install <component> --only --env <env>`.
 
 Install output lines like `FAILED - RETRYING: ... Wait for ... (N retries left)` are polling, not failures. Look at the final `fatal:` line.
 
@@ -13,15 +13,15 @@ Install output lines like `FAILED - RETRYING: ... Wait for ... (N retries left)`
 - **Check:** `kubectl get pods -n agent-sandbox-system`, then `kubectl describe pod -n agent-sandbox-system <pod> | tail -20`.
 - **Fix:** follow the pod's events. Kata pods: KATA-1 to KATA-3. Image pulls: registry access or proxy.
 
-### SBX-2 Install fails at `Apply core manifest`, `Apply extensions manifest` or `Download sandbox-router manifest`
+### SBX-2 Install fails at `Apply manifest (CRDs + controller with extensions)` or `Download sandbox-router manifests`
 - **Why:** these are fetched from github.com and raw.githubusercontent.com when the install runs. A blocked proxy, no internet, or GitHub rate limiting (HTTP 429) breaks them.
 - **Check:** from the installer host, `curl -sI https://github.com` and `curl -sI https://raw.githubusercontent.com`.
-- **Fix:** fix the proxy settings in `env/<env>/global_config.yaml`, or re-run later after a 429 **(changes the cluster)**. Air-gapped sites must mirror the manifests and override `agent_sandbox_core_manifest_url`, `agent_sandbox_extensions_manifest_url` and `agent_sandbox_router_manifest_url`, plus `agent_sandbox_router_image` and `agent_sandbox_python_runtime_image`, in `env/<env>/config.agent-toolkit.yaml`. The controller image is set inside the core manifest, so the mirrored manifest must point at the mirrored image.
+- **Fix:** fix the proxy settings in `env/<env>/global_config.yaml`, or re-run later after a 429 **(changes the cluster)**. Air-gapped sites must mirror the manifests and override `agent_sandbox_manifest_url`, `agent_sandbox_router_manifest_base_url` and `agent_sandbox_router_manifests`, plus `agent_sandbox_router_image` and `agent_sandbox_python_runtime_image`, in `env/<env>/config.agent-toolkit.yaml`. The controller image is set inside the manifest, so the mirrored manifest must point at the mirrored image.
 
 ### SBX-3 `agent_sandbox_version` was raised but the router still runs the old manifest
-- **Why:** the router manifest is cached at `/tmp/agent-sandbox-router.yaml` on the installer host and is not downloaded again when the file exists.
-- **Check:** `ls -l /tmp/agent-sandbox-router.yaml` (an old date means a stale copy).
-- **Fix:** delete the file, then `install agent_sandbox --only` **(changes the cluster)**.
+- **Why:** the router manifests are cached as `/tmp/agent-sandbox-router-<file>` on the installer host and are not downloaded again when a file exists.
+- **Check:** `ls -l /tmp/agent-sandbox-router-*` (an old date means a stale copy).
+- **Fix:** delete those files, then `install agent_sandbox --only` **(changes the cluster)**.
 
 ### SBX-4 SDK `TimeoutError("Could not resolve sandbox name from claim ... within 180 seconds.")`, `SandboxWarmPoolNotFoundError`, or 403 `... in the namespace "default"`
 - **Why:** the SDK looked in the wrong namespace (its default is `"default"`), the warm pool name is wrong, or the pool has no ready pods. The 403 in `default` is a namespace mistake, not missing RBAC. (`Sandbox resolution exceeded the ready timeout.` is rarer: the claim resolved but the sandbox did not become ready in time; see SBX-1.)
@@ -35,11 +35,11 @@ Install output lines like `FAILED - RETRYING: ... Wait for ... (N retries left)`
 
 ### SBX-6 HTTP 401 from the router, or `SandboxRequestError: Failed to communicate with the sandbox at .../execute`
 - **Why:** the SDK raises `SandboxRequestError` for any failed request. Look at the exception's `status_code`:
-  - `401`: a missing or old router token. The token survives a re-run of install and changes only when Agent Sandbox is torn down and installed again.
+  - `401`: no ServiceAccount token, an expired one, or one made with `--audience`. The router checks every call with the Kubernetes TokenReview API; there is no router Secret.
   - None: a connection error (wrong `api_url`) or a timeout. `commands.run` defaults to 60 s.
   - 5xx or 404: the router or the sandbox pod failed (SBX-1).
-- **Check:** `kubectl get secret sandbox-router-auth -n agent-sandbox-system` (exists?), and whether the agent reads it from a copy made before the last reinstall.
-- **Fix (401):** set `sandbox.connector.session.headers["Authorization"] = f"Bearer {token}"` with the current `ROUTER_AUTH_TOKEN`. Copy the Secret again if the agent uses a copy **(changes the cluster)**. Re-running install does not change the token.
+- **Check:** where the agent gets its token. A token from `kubectl create token` expires after an hour; a pod's token file is rotated by the kubelet, so a value read once at start-up goes stale.
+- **Fix (401):** pass `extra_headers={"Authorization": f"Bearer {token}"}` in `SandboxDirectConnectionConfig`, with the pod's own token read for each new client (agent-toolkit-components skill, `references/sandbox.md`). Do not add `--audience` to `kubectl create token`.
 
 ### SBX-7 Code in a sandbox cannot reach LiteLLM, Redis, an internal mirror or any private address (timeout)
 - **Why:** by design. Sandbox egress allows public IPs only, and DNS is public resolvers only. Behind a proxy-only network, sandboxes have no egress at all.
@@ -50,12 +50,7 @@ Install output lines like `FAILED - RETRYING: ... Wait for ... (N retries left)`
 - **Why:** the template lacks the pod label `istio.io/dataplane-mode: none`. The pod joins the mesh, and ambient traffic is not subject to the NetworkPolicy.
 - **Fix:** add the label to the template's pod metadata, as both shipped templates have **(changes the cluster)**.
 
-### SBX-9 `kubectl get sandboxes` fails with a conversion webhook error
-- **Why:** the PeerAuthentication `agent-sandbox-controller-webhook` (port 9443 PERMISSIVE) is missing or changed, so the API server cannot reach the webhook through the mesh.
-- **Check:** `kubectl get peerauthentication -n agent-sandbox-system`
-- **Fix:** `install agent_sandbox --only` **(changes the cluster)**.
-
-### SBX-10 `kubectl get --raw /api/v1/namespaces/agent-sandbox-system/services/sandbox-router-svc:8080/proxy/...` fails with `ServiceUnavailable`
+### SBX-9 `kubectl get --raw /api/v1/namespaces/agent-sandbox-system/services/sandbox-router-svc:8080/proxy/...` fails with `ServiceUnavailable`
 - **Why:** the namespace is meshed; the API server proxy cannot speak mTLS to it.
 - **Fix:** use `kubectl port-forward -n agent-sandbox-system svc/sandbox-router-svc 8080:8080`.
 
@@ -72,9 +67,9 @@ Install output lines like `FAILED - RETRYING: ... Wait for ... (N retries left)`
 | `... needs Firecracker, but no node has containerd's devmapper snapshotter in 'ok' state` | See KATA-3. |
 
 ### KATA-2 Kata pool pod stuck `ContainerCreating` with `FailedCreatePodSandBox ... too many open files`
-- **Why:** `fs.inotify.max_user_instances` is too low (128) on that node.
+- **Why:** `fs.inotify.max_user_instances` is too low (128) on that node. Kubespray sets 8192 on every node, so a low value means an older Toolkit Manager checkout or an override in `env/<env>/kubespray_extra.yml`.
 - **Check:** `sysctl fs.inotify.max_user_instances` on the node; `kubectl get events -A --field-selector reason=FailedCreatePodSandBox`.
-- **Fix:** raise `fs.inotify.max_user_instances` and `fs.inotify.max_user_watches` on every node, as `docs/prerequisites.md` describes **(changes the cluster)**. A plain re-run of the install has also cleared it once.
+- **Fix:** remove the override, or update the checkout, and re-run the install **(changes the cluster)**. On a cluster you cannot re-run, raise `fs.inotify.max_user_instances` and `fs.inotify.max_user_watches` on the node by hand **(changes the cluster)**.
 
 ### KATA-3 `FailedCreatePodSandBox ... snapshotter devmapper was not found` on a worker (kata-fc)
 - **Why:** the node's tasks ran on the installer host instead, because the node has no `ansible_connection` in the inventory. The worker never got the devmapper thin-pool.
@@ -129,7 +124,7 @@ Info: the Kata Helm release gets a new revision on every run. That is harmless.
 - **Why:** the `kubectl port-forward` stream dropped.
 - **Fix:** restart the port-forward and retry.
 
-### OSH-11 Helm ownership error about ClusterRole `openshell-node-reader` on a second install
+### OSH-11 Helm ownership error about ClusterRole `openshell-node-reader` on a second install (OpenShell 0.0.116)
 - **Fix:** use a different `openshell_release_name` for the second install **(changes the cluster)**.
 
 ## Redis Stack (`redis`)

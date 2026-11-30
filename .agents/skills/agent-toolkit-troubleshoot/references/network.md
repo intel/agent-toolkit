@@ -14,9 +14,9 @@ D=$(yq '.base_domain_name' env/<env>/global_config.yaml)
 Check the three things a client needs, in this order:
 1. **Name resolution.** `getent hosts litellm.$D` must return `$GW`. Without DNS, map the names in `/etc/hosts` (a host change; ask first): `litellm`, `litellm-ui` (main track), `keycloak`, `langfuse` and `grafana`, plus `vllm-sr` and `ray` when those are on. All map to `$GW`.
 2. **Proxy.** With `https_proxy` set in the client shell or browser, `no_proxy` must include `.$D` (and the node IPs for kubectl). Test without the proxy: `curl --noproxy '*' ...`.
-3. **Trust.** With `gateway_tls_mode: selfsigned`, use the CA: `curl --cacert env/<env>/logs/ai-solutions-ca.crt https://litellm.$D/v1/models -H "Authorization: Bearer <key>"`. Import that file into the browser or OS trust store, or set `REQUESTS_CA_BUNDLE` and `SSL_CERT_FILE` for Python clients. Do not use `-k` in instructions.
+3. **Trust.** With `gateway_tls_mode: selfsigned`, use the CA: `curl --cacert env/<env>/logs/toolkit-manager-ca.crt https://litellm.$D/v1/models -H "Authorization: Bearer <key>"`. Import that file into the browser or OS trust store, or set `REQUESTS_CA_BUNDLE` and `SSL_CERT_FILE` for Python clients. Do not use `-k` in instructions.
 
-To test the gateway alone, without DNS or proxy: `curl --noproxy '*' --cacert env/<env>/logs/ai-solutions-ca.crt --resolve "litellm.$D:443:$GW" "https://litellm.$D/v1/models" -H "Authorization: Bearer <key>"`. If this works and the plain URL does not, the problem is on the client side (1 or 2).
+To test the gateway alone, without DNS or proxy: `curl --noproxy '*' --cacert env/<env>/logs/toolkit-manager-ca.crt --resolve "litellm.$D:443:$GW" "https://litellm.$D/v1/models" -H "Authorization: Bearer <key>"`. If this works and the plain URL does not, the problem is on the client side (1 or 2).
 
 With `routing_mode: path` (main track) the API is `https://$D/litellm/v1` instead. With the toolkit default `litellm_public_paths: []`, path mode may publish no API route at all (untested). If API calls redirect to a sign-in page, set `litellm_public_paths` to the API paths and re-run install **(changes the cluster)**.
 

@@ -1,9 +1,9 @@
 ---
 name: agent-toolkit-configuration
-description: Find and change Intel Agent Toolkit configuration. Says which file holds a setting (env/<env>/config.agent-toolkit.yaml, global_config.yaml, config.inference.yaml, models.yaml), which file wins when a key is in several, and how a change takes effect (re-run install, litellm_reconcile, or teardown first). Use when the user asks how to turn a component on or off (OpenShell, KubeRay, Redis, pgvector, Agent Sandbox, Kata, guardrail, hybrid router, semantic router), change the default model, sizes, namespaces or the API access mode, or when a changed setting seems to have no effect.
+description: Find and change Intel® Agent Toolkit settings. Use when someone asks "how do I turn on OpenShell", "turn Kata off", "disable the guardrail", "change the default model", "my node has 128 GB", "let my namespace call LiteLLM", "I changed a setting and nothing happened" or "which file do I edit". Says which file holds a setting (env/<env>/config.agent-toolkit.yaml, global_config.yaml, config.inference.yaml, models.yaml), which file wins when a key is in several, and how a change takes effect (re-run install, litellm_reconcile, or teardown first). Covers component switches (OpenShell, KubeRay, Redis, pgvector, Agent Sandbox, Kata, guardrail, hybrid router, semantic router), the default model, sizes, namespaces and the API access mode.
 ---
 
-# Configure Intel Agent Toolkit
+# Configure Intel® Agent Toolkit
 
 ## 1. Use the environment's files
 
@@ -54,7 +54,7 @@ So:
 
 | Kind of setting | How it applies |
 |---|---|
-| Toolkit switch turned **on**, toolkit sizes | `./es_auto_installer.sh install agent-toolkit --env <env>` (or `install <component> --only`) |
+| Toolkit switch turned **on**, toolkit sizes | `./toolkit_manager.sh install agent-toolkit --env <env>` (or `install <component> --only`) |
 | Toolkit switch turned **off** | Re-running install removes nothing. Run `teardown <component> --env <env>` **while the switch is still on**, then set it to `false`. If it is already `false`: `teardown <component> -- -e <component>_enabled=true`. **(deletes data: the component's namespace, volumes and credentials)** |
 | `litellm_allowed_namespaces` | Applied on every run: `install litellm --only` |
 | Guardrail **on** | `install agent-toolkit` (not `install litellm --only`: the guard model `qwen3guard` is deployed by `llm_services`, and the guardrail blocks every request until it is Ready) |
@@ -66,7 +66,7 @@ So:
 | Model CPU, memory or server | `./model-manager deploy <name>` (from `<root>`) |
 | Volume sizes, pgvector database or user names, namespaces | Fixed after the first install. Run `teardown <component>` **with the old value still in place** **(deletes data)**, then change the value, then install. Changing the value first leaves the old release and namespace orphaned. |
 | Kata **on**, `kata_runtime` | `install agent-toolkit` applies it on the running cluster **(changes the cluster)**: kata-deploy restarts containerd on every node. Then the sandbox role adds the Kata template and pool. |
-| Kata **off** | Re-running install removes nothing: kata-deploy, the `kata-sandbox-template` SandboxTemplate and the `kata-pool` warm pool stay. While `kata_containers_enabled` is still `true`, run `kubectl delete sandboxwarmpool kata-pool -n agent-sandbox-system`, `kubectl delete sandboxtemplate kata-sandbox-template -n agent-sandbox-system` and `./es_auto_installer.sh teardown kata_containers --env <env>`, then set the switch to `false` **(changes the cluster; running Kata sandboxes stop)**. If it is already `false`, add `-- -e kata_containers_enabled=true` to the teardown. |
+| Kata **off** | Re-running install removes nothing: kata-deploy, the `kata-sandbox-template` SandboxTemplate and the `kata-pool` warm pool stay. While `kata_containers_enabled` is still `true`, run `kubectl delete sandboxwarmpool kata-pool -n agent-sandbox-system`, `kubectl delete sandboxtemplate kata-sandbox-template -n agent-sandbox-system` and `./toolkit_manager.sh teardown kata_containers --env <env>`, then set the switch to `false` **(changes the cluster; running Kata sandboxes stop)**. If it is already `false`, add `-- -e kata_containers_enabled=true` to the teardown. |
 | Storage backend, Kubernetes settings | These are fixed when the cluster is built. They need `teardown kubernetes` and a reinstall, which destroys the cluster; only with the user's explicit OK **(deletes data: the whole cluster)**. |
 
 Install, teardown and model-manager change the cluster. Show the user the command and get an OK first.
