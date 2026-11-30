@@ -66,7 +66,7 @@ Steps marked **(changes the cluster)** in the references create or change object
 | LiteLLM 500 `Blocked by the content-safety guardrail: ...` | Guardrail decision (or the guard is down) | Read the reason; agent-toolkit-troubleshoot skill, GRD-1 |
 | `WRONGPASS invalid username-password pair` | An old password (Redis was reinstalled), or a client that sends an empty username | Use the current `REDIS_URL` |
 | `expected 1536 dimensions, not N` | The pre-created pgvector tables are 1536-d | Create a table with your dimension |
-| Sandbox SDK `TimeoutError("Could not resolve sandbox name from claim ...")`, `SandboxWarmPoolNotFoundError`, or 403 `... in the namespace "default"` | Wrong namespace (the SDK default is `default`) or wrong warm pool name | `namespace="agent-sandbox-system"`, `warmpool="python-pool"` |
+| Sandbox SDK `SandboxWarmPoolNotFoundError`, or 403 `... in the namespace "default"` | Wrong namespace (the SDK default is `default`) or wrong warm pool name | `namespace="agent-sandbox-system"`, `warmpool="python-pool"` |
 | Sandbox SDK 403 `cannot create resource "sandboxclaims"` | No RBAC for the pod's ServiceAccount | Role in `references/sandbox.md` |
 | `SandboxRequestError` with `status_code` 401 | No ServiceAccount token, an expired one, or one made with `--audience` | `extra_headers={"Authorization": f"Bearer {token}"}` with the pod's token; `references/sandbox.md` |
 | OpenShell `policy_denied` | The calling program is not in the provider's `binaries` | `references/openshell.md` |

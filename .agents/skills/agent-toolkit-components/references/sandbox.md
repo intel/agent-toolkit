@@ -17,7 +17,6 @@ The namespace is fixed. Upstream manifests and both templates hard-code `agent-s
 ## Three things the SDK needs
 
 1. **`namespace="agent-sandbox-system"` on every call.** The SDK defaults to `"default"`. With the default you get one of:
-   - `TimeoutError("Could not resolve sandbox name from claim 'sandbox-claim-...' within 180 seconds.")`
    - `SandboxWarmPoolNotFoundError("SandboxWarmPool requested does not exist: ...")`
    - from a pod whose Role is only in `agent-sandbox-system`, an immediate 403 `cannot create resource "sandboxclaims" ... in the namespace "default"`. That is a namespace mistake, not missing RBAC.
 2. **A ServiceAccount token for the router.** The router rejects a call without `Authorization: Bearer <token>` with HTTP 401. It only authenticates: any valid ServiceAccount token of this cluster is accepted. In a pod, use the pod's own token (`/var/run/secrets/kubernetes.io/serviceaccount/token`). From a laptop, `kubectl create token <sa> -n <ns>` gives a one-hour token; do not add `--audience`, because the router checks the token against the API server's own audience.
@@ -82,7 +81,6 @@ finally:
 - The kubelet rotates the token file. Read it again for each new client; a token read once at start-up expires.
 - The pod's ServiceAccount token must be mounted (do not set `automountServiceAccountToken: false`). The same ServiceAccount needs the Role above.
 - `warmpool="kata-pool"` runs the same code in a Kata microVM. A comment in `charts/agent-sandbox/kata-templates.yaml` shows `create_sandbox(template=...)`, which is wrong for SDK 1.0.10: the argument is `warmpool`.
-- `commands.run()` runs the command without a shell. Wrap pipes and `&&` in `sh -c '...'`.
 - `SandboxClient()` with no config uses a `kubectl port-forward` tunnel. That is for laptops, not pods.
 - `SandboxInClusterConnectionConfig` connects straight to the sandbox pod and times out: sandbox pods accept traffic only from the router.
 - The Python runtime image serves `POST /execute {"command": "..."}` on port 8888 and returns `stdout`, `stderr` and `exit_code`.
