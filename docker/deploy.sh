@@ -275,7 +275,7 @@ install_docker_fresh() {
     # Install yq for model serving configuration (vLLM / OpenVINO)
     if ! command -v yq &>/dev/null; then
         info "Installing yq for model configuration..."
-        local yq_version="v4.44.1"
+        local yq_version="v4.54.3"
         local yq_url="https://github.com/mikefarah/yq/releases/download/${yq_version}/yq_linux_${arch}"
 
         if [[ -n "${https_proxy_val}" ]]; then
