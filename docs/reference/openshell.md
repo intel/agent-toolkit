@@ -315,7 +315,7 @@ Quit with `ctrl+c`, then:
 openshell sandbox delete opencode
 ```
 
-In the community image, `opencode` is a Node launcher that starts `/usr/lib/node_modules/opencode-ai/bin/.opencode`, which makes the model calls. That path is allowlisted in the `genai-gateway` provider profile (`charts/openshell/genai-gateway-provider.yaml` in this repository, under `ext/enterprise.agent-toolkit/` in the Toolkit Manager checkout). If a model call returns `binary ... not allowed in policy '_provider_genai_gateway'`, add OpenCode's resolved binary path there and re-run the install, or run `openshell provider profile update`.
+In the community image, `opencode` is a Node launcher that starts `/usr/lib/node_modules/opencode-ai/bin/.opencode`, which makes the model calls. That path is allowlisted in the `genai-gateway` provider profile (`charts/openshell/genai-gateway-provider.yaml` in this repository, under `ext/agent-toolkit/` in the Toolkit Manager checkout). If a model call returns `binary ... not allowed in policy '_provider_genai_gateway'`, add OpenCode's resolved binary path there and re-run the install, or run `openshell provider profile update`.
 
 ## Restricted agent
 

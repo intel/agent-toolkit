@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 ---
 # =============================================================================
-# Agent Toolkit Configuration — enterprise.agent-toolkit
+# Agent Toolkit Configuration — agent-toolkit
 # =============================================================================
 # Role defaults live in roles/<name>/defaults/main.yaml.
 # Override any of them here.  `es_auto_installer.sh init agent-toolkit` seeds
