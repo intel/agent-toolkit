@@ -1,5 +1,9 @@
 # Copyright (C) 2025-2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
+{{- /* Settings of the previous chart layout are no longer read: stop instead of silently ignoring them. */}}
+{{- if hasKey .Values "redis-stack-server" }}
+{{- fail "redis: the redis-stack-server.redis_stack_server.* settings are no longer used. Move them to the top level of the values (auth, persistence.storageClassName, persistence.size, networkPolicy, affinity, tolerations, resources) — see charts/redis-stack/values.yaml. Keep persistence.storageClassName and persistence.size equal to the installed values: the StatefulSet volume claim cannot change." }}
+{{- end }}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
