@@ -34,11 +34,11 @@ python-runtime-sandbox: uvicorn on :8888
 
 | Component | Kind | Namespace | Image or detail |
 |---|---|---|---|
-| `agent-sandbox-controller` | Deployment | `agent-sandbox-system` | `registry.k8s.io/agent-sandbox/agent-sandbox-controller:v1.0.10` |
+| `agent-sandbox-controller` | Deployment | `agent-sandbox-system` | `registry.k8s.io/agent-sandbox/agent-sandbox-controller:v1.0.12` |
 | CRDs | Cluster-scoped | | `sandboxes`, `sandboxtemplates`, `sandboxclaims`, `sandboxwarmpools` (v1beta1) |
-| `sandbox-router` | Deployment | `agent-sandbox-system` | `registry.k8s.io/agent-sandbox/sandbox-router-go:v1.0.10` (TokenReview auth) |
+| `sandbox-router` | Deployment | `agent-sandbox-system` | `registry.k8s.io/agent-sandbox/sandbox-router-go:v1.0.12` (TokenReview auth) |
 | `sandbox-router-svc` | Service | `agent-sandbox-system` | ClusterIP :8080 |
-| `python-sandbox-template` | SandboxTemplate | `agent-sandbox-system` | `registry.k8s.io/agent-sandbox/python-runtime-sandbox:v1.0.10` |
+| `python-sandbox-template` | SandboxTemplate | `agent-sandbox-system` | `registry.k8s.io/agent-sandbox/python-runtime-sandbox:v1.0.12` |
 | `python-pool` | SandboxWarmPool | `agent-sandbox-system` | 5 pre-warmed pods from `python-sandbox-template` |
 
 ## 1. Configure
@@ -49,7 +49,7 @@ After `./toolkit_manager.sh init agent-toolkit`, set these in `env/local/config.
 |---|---|---|
 | `agent_sandbox_enabled` | `true` | Set `false` to skip the sandbox. |
 | `agent_sandbox_namespace` | `agent-sandbox-system` | Namespace for every sandbox component. |
-| `agent_sandbox_version` | `v1.0.10` | Upstream release. Selects the manifests fetched from GitHub and the runtime image tag. |
+| `agent_sandbox_version` | `v1.0.12` | Upstream release. Selects the manifests fetched from GitHub and the runtime image tag. |
 | `agent_sandbox_router_image` | `registry.k8s.io/agent-sandbox/sandbox-router-go:<version>` | Router image. Override to mirror it for air-gapped clusters. |
 | `agent_sandbox_python_runtime_image` | `registry.k8s.io/agent-sandbox/python-runtime-sandbox:<version>` | Image for the default template. Override to mirror it. |
 | `agent_sandbox_python_warm_pool_name` | `python-pool` | Name of the default warm pool. |
@@ -67,7 +67,7 @@ Every data-plane call through the router (command execution after `create_sandbo
 export ROUTER_TOKEN=$(kubectl create token default -n agent-sandbox-system --duration=1h)
 ```
 
-Pass it on every SDK client that talks to the router with `extra_headers` (Direct mode). Tunnel mode in SDK 1.0.10 has no `extra_headers` field, so from a workstation use a port-forward plus Direct mode:
+Pass it on every SDK client that talks to the router with `extra_headers` (Direct mode). Tunnel mode in SDK 1.0.12 has no `extra_headers` field, so from a workstation use a port-forward plus Direct mode:
 
 ```bash
 kubectl port-forward -n agent-sandbox-system svc/sandbox-router-svc 8080:8080
@@ -126,13 +126,13 @@ curl -s http://localhost:8080/healthz
 
 ## 4. Run code from the SDK
 
-Install the SDK version that matches the deployment. This release pins agent-sandbox **v1.0.10**, so use the matching SDK:
+Install the SDK version that matches the deployment. This release pins agent-sandbox **v1.0.12**, so use the matching SDK:
 
 ```bash
-pip install k8s-agent-sandbox==1.0.10
+pip install k8s-agent-sandbox==1.0.12
 ```
 
-SDK documentation: [agentic-sandbox-client](https://github.com/kubernetes-sigs/agent-sandbox/tree/v1.0.10/clients/python/agentic-sandbox-client). Mint a [Router token](#router-token) first; every example below needs it on `extra_headers`.
+SDK documentation: [agentic-sandbox-client](https://github.com/kubernetes-sigs/agent-sandbox/tree/v1.0.12/clients/python/agentic-sandbox-client). Mint a [Router token](#router-token) first; every example below needs it on `extra_headers`.
 
 | Where the client runs | Connection |
 |---|---|
@@ -424,9 +424,9 @@ To move to a new `agent_sandbox_version`, set the pin in `config.agent-toolkit.y
 
 ## Upgrading
 
-The version is pinned by `agent_sandbox_version` (default `v1.0.10`). Re-running `install` re-applies the manifests for that pin.
+The version is pinned by `agent_sandbox_version` (default `v1.0.12`). Re-running `install` re-applies the manifests for that pin.
 
-From an older pin (for example v0.5.0) to **v1.0.10**:
+From an older pin (for example v0.5.0) to **v1.0.12**:
 
 1. Back up existing resources:
 
@@ -434,8 +434,8 @@ From an older pin (for example v0.5.0) to **v1.0.10**:
    kubectl get sandboxes,sandboxclaims,sandboxtemplates,sandboxwarmpools -A -o yaml > backup.yaml
    ```
 
-2. Set `agent_sandbox_version: "v1.0.10"` in `env/local/config.agent-toolkit.yaml` (or leave the default) and run `./toolkit_manager.sh install agent-toolkit`.
-3. Upgrade the SDK: `pip install --upgrade k8s-agent-sandbox==1.0.10`.
+2. Set `agent_sandbox_version: "v1.0.12"` in `env/local/config.agent-toolkit.yaml` (or leave the default) and run `./toolkit_manager.sh install agent-toolkit`.
+3. Upgrade the SDK: `pip install --upgrade k8s-agent-sandbox==1.0.12`.
 4. Drop any client that relied on a static `ROUTER_AUTH_TOKEN`. The router now requires a Kubernetes service-account Bearer token (TokenReview).
 5. Keep custom resources on `apiVersion: extensions.agents.x-k8s.io/v1beta1`.
 
@@ -448,7 +448,7 @@ For later versions, raise the pin, re-run `install`, and upgrade the SDK to matc
 | Pods not starting | `kubectl get pods -n agent-sandbox-system`, then `kubectl describe pod -n agent-sandbox-system <pod-name>` |
 | Controller errors | `kubectl logs -n agent-sandbox-system -l app.kubernetes.io/name=agent-sandbox` |
 | Router errors | `kubectl logs -n agent-sandbox-system -l app=sandbox-router` |
-| Image pull errors | Test registry access: `kubectl run test --rm -it --restart=Never --image=registry.k8s.io/agent-sandbox/python-runtime-sandbox:v1.0.10 -- echo "success"`. For air-gapped clusters, mirror the images and set `agent_sandbox_router_image` and `agent_sandbox_python_runtime_image`. |
+| Image pull errors | Test registry access: `kubectl run test --rm -it --restart=Never --image=registry.k8s.io/agent-sandbox/python-runtime-sandbox:v1.0.12 -- echo "success"`. For air-gapped clusters, mirror the images and set `agent_sandbox_router_image` and `agent_sandbox_python_runtime_image`. |
 | SDK cannot connect | `kubectl get svc -n agent-sandbox-system sandbox-router-svc`, the `/healthz` check in [Verify](#3-verify), and `kubectl get networkpolicy -n agent-sandbox-system`. Router data-plane calls need a service-account Bearer token (TokenReview). |
 
 ## Next steps
@@ -456,4 +456,4 @@ For later versions, raise the pin, re-run `install`, and upgrade the SDK to matc
 - [Backend connection reference](backend-connections.md#agent-sandbox): in-cluster URL
 - [Configuration](../configuration/configuration.md) and [Troubleshooting](../faq-and-troubleshooting/troubleshooting.md)
 - [Meet the Agent Toolkit](../overview/meet.md#toolkit-components)
-- Upstream: [agent-sandbox docs](https://agent-sandbox.sigs.k8s.io/docs/), [v1.0.10 release notes](https://github.com/kubernetes-sigs/agent-sandbox/releases/tag/v1.0.10), [SDK README](https://github.com/kubernetes-sigs/agent-sandbox/tree/v1.0.10/clients/python/agentic-sandbox-client), [PyPI: k8s-agent-sandbox](https://pypi.org/project/k8s-agent-sandbox/1.0.10/)
+- Upstream: [agent-sandbox docs](https://agent-sandbox.sigs.k8s.io/docs/), [v1.0.12 release notes](https://github.com/kubernetes-sigs/agent-sandbox/releases/tag/v1.0.12), [SDK README](https://github.com/kubernetes-sigs/agent-sandbox/tree/v1.0.12/clients/python/agentic-sandbox-client), [PyPI: k8s-agent-sandbox](https://pypi.org/project/k8s-agent-sandbox/1.0.12/)
