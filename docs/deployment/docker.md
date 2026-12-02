@@ -69,7 +69,6 @@ After a successful deploy, these ports are bound on the host. Credentials (datab
 |---|---|---|
 | Model engine (vLLM or OVMS) | 2080+ | `http://localhost:2080/v1` (next model gets 2081, …) |
 | LiteLLM | 4000 | `http://localhost:4000` |
-| Flowise (if enabled) | 3000 | `http://localhost:3000` |
 | Langfuse (if enabled) | 3002 | `http://localhost:3002` |
 | Postgres | 5432 | `localhost:5432` |
 | Redis | 6379 | `localhost:6379` |
@@ -92,11 +91,10 @@ Put Hugging Face ids in `docker/config.cfg` (`models=`). Tuned flags and how to 
 serving_engine=vllm            # vllm | openvino
 tool_call_parser=qwen3_coder   # none to disable (vLLM)
 deploy_docker_fresh=off        # on = install Docker if missing
-deploy_agenticai_plugin=off    # Flowise. Deprecated. Leave off.
 deploy_observability=off       # Langfuse
 http_proxy=
 https_proxy=
-no_proxy=localhost,127.0.0.1,.genai-gateway,.redis,.postgres,.flowise
+no_proxy=localhost,127.0.0.1,.genai-gateway,.redis,.postgres
 ```
 
 `serving_engine=openvino` generates an OpenVINO™ Model Server compose file from `docker/ovms-model-configs.yaml` instead of vLLM. Parser values and more flags: [`docker/README.md`](../../docker/README.md).
