@@ -57,7 +57,7 @@ Then deploy:
 
 ### Model Serving Engine
 
-`serving_engine` in `docker/config.cfg` selects the runtime that serves the models in `models=`. The rest of the stack (LiteLLM, Flowise, Postgres, Redis, Langfuse) is identical either way, and applications always talk to LiteLLM on port 4000 — so switching engines does not change any client code.
+`serving_engine` in `docker/config.cfg` selects the runtime that serves the models in `models=`. The rest of the stack (LiteLLM, Postgres, Redis, Langfuse) is identical either way, and applications always talk to LiteLLM on port 4000 — so switching engines does not change any client code.
 
 ```ini
 serving_engine=vllm       # default
@@ -237,13 +237,12 @@ tool_call_parser=qwen3_coder   # vLLM only
 deploy_docker_fresh=off
 
 # Optional services
-deploy_agenticai_plugin=off   # Flowise agent builder
 deploy_observability=off      # Langfuse LLM tracing (ClickHouse + MinIO)
 
 # Proxy (if needed)
 http_proxy=<http_proxy>
 https_proxy=<https_proxy>
-no_proxy=localhost,127.0.0.1,.genai-gateway,.redis,.postgres,.flowise
+no_proxy=localhost,127.0.0.1,.genai-gateway,.redis,.postgres
 ```
 
 Secrets are auto-generated and stored in `docker/vault.yml`.
@@ -257,7 +256,6 @@ Secrets are auto-generated and stored in `docker/vault.yml`.
 |---|---|---|
 | vLLM **or** OpenVINO Model Server | 2080+ | Model inference (one container per model, `serving_engine` selects which) |
 | LiteLLM | 4000 | API Gateway |
-| Flowise | 3000 | Agent builder |
 | Langfuse | 3002 | LLM tracing (optional) |
 
 ---
@@ -266,7 +264,6 @@ Secrets are auto-generated and stored in `docker/vault.yml`.
 
 | Service | URL |
 |---|---|
-| Flowise | `http://localhost:3000` |
 | LiteLLM | `http://localhost:4000` |
 | vLLM (`serving_engine=vllm`) | `http://localhost:2080/v1` |
 | OpenVINO Model Server (`serving_engine=openvino`) | `http://localhost:2080/v3` |
@@ -274,37 +271,6 @@ Secrets are auto-generated and stored in `docker/vault.yml`.
 
 Service credentials (databases, API keys) are in `docker/.env`, generated from
 `docker/vault.yml`.
-
-### Flowise First-Time Setup
-
-Flowise has no environment-based admin bootstrap: the first administrator is created in the
-browser on the **Setup Account** page, and that creation request is *unauthenticated* —
-whoever submits it first becomes the sole organization owner, and everyone after them is
-rejected with `You can only have one organization`.
-
-So port 3000 is published on **loopback only**. Open `http://localhost:3000` on the Docker
-host and complete Setup Account. Browsing from another machine? Tunnel rather than
-publishing the port:
-
-```bash
-ssh -L 3000:127.0.0.1:3000 <user>@<docker-host>
-```
-
-Once the owner exists, any later `deploy.sh` run detects it and sets
-`DENYLIST_URLS=/api/v1/account/register`, closing the endpoint for good. No manual step is
-required, and nothing is lost: in open-source mode that endpoint only ever succeeds for the
-first organization.
-
-To publish the port on all interfaces anyway — only after Setup Account is done, and only
-if the host is on a trusted network — set in `docker/.env`:
-
-```properties
-FLOWISE_BIND_ADDR=0.0.0.0
-```
-
-> ⚠ Clear `FLOWISE_DENYLIST_URLS` in `docker/.env` if you ever set
-> `FLOWISE_EE_LICENSE_KEY`. Flowise Enterprise reuses that same endpoint to let invited
-> users complete their signup with an invite code.
 
 ---
 
@@ -322,10 +288,10 @@ Per-service users/passwords are auto-generated into `docker/.env` (source: `dock
 ```bash
 source docker/.env
 
-# Postgres (swap PGVECTOR_* for LITELLM_DB_*, FLOWISE_DB_*, LANGFUSE_DB_*, or POSTGRES_ADMIN_PASSWORD)
+# Postgres (swap PGVECTOR_* for LITELLM_DB_*, LANGFUSE_DB_*, or POSTGRES_ADMIN_PASSWORD)
 psql "postgresql://${PGVECTOR_USER}:${PGVECTOR_PASSWORD}@localhost:5432/${PGVECTOR_DB}"
 
-# Redis (swap REDIS_PASSWORD/user "admin" for LITELLM_REDIS_PASSWORD, FLOWISE_REDIS_PASSWORD, or LANGFUSE_REDIS_PASSWORD)
+# Redis (swap REDIS_PASSWORD/user "admin" for LITELLM_REDIS_PASSWORD or LANGFUSE_REDIS_PASSWORD)
 redis-cli -h localhost -p 6379 -a "${REDIS_PASSWORD}"
 ```
 
