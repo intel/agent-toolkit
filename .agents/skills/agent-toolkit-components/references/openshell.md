@@ -25,7 +25,7 @@ Access model (default): single admin, and the client certificate is the only che
 kubectl port-forward -n openshell-system svc/openshell 8080:8080 &
 # Otherwise the CLI hangs behind a proxy. Keep the existing entries: kubectl still needs them.
 export NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}" no_proxy="127.0.0.1,localhost${no_proxy:+,$no_proxy}"
-dir="${XDG_CONFIG_HOME:-$HOME/.config}/openshell/gateways/eat/mtls"; mkdir -p "$dir"
+dir="${XDG_CONFIG_HOME:-$HOME/.config}/openshell/gateways/eat/mtls"; mkdir -p "$dir" && chmod 700 "$dir"
 for k in ca.crt tls.crt tls.key; do
   kubectl get secret openshell-client-tls -n openshell-system -o jsonpath="{.data.${k//./\\.}}" | base64 -d > "$dir/$k"
 done

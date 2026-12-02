@@ -11,9 +11,9 @@ LiteLLM is the OpenAI-compatible gateway in front of every model. It provides vi
 | Outside the cluster, `routing_mode: path` (main track) | `https://<base_domain_name>/litellm/v1` |
 | A laptop without DNS | `kubectl port-forward -n litellm svc/litellm 4000:4000`, then `http://localhost:4000/v1` |
 
-The non-secret config map `litellm-credentials` in `litellm` names this install's API host (`api_url` or `hostname`, depending on the version) and admin UI host (`ui_url`; add `/ui/` to open it): `kubectl get cm litellm-credentials -n litellm -o jsonpath='{.data}'`.
+The non-secret config map `litellm-credentials` in `litellm` names this install's API host (`api_url` or `hostname`, depending on the version) and admin UI (`ui_url`, the full address): `kubectl get cm litellm-credentials -n litellm -o jsonpath='{.data}'`.
 
-Path mode with the toolkit default `litellm_public_paths: []` may publish no API route at all on the main track (untested). If `https://<base_domain_name>/litellm/v1/models` redirects to a sign-in page, set `litellm_public_paths` to the API paths (agent-toolkit-configuration skill).
+Path mode with the toolkit default `litellm_public_paths: []` publishes no API route at all on the main track: the gateway gets one route per listed path. If `https://<base_domain_name>/litellm/v1/models` redirects to a sign-in page, set `litellm_public_paths` to the API paths (agent-toolkit-configuration skill).
 
 From outside, trust the gateway CA when TLS is self-signed: `env/<env>/logs/toolkit-manager-ca.crt` under the Toolkit Manager root. Pass it to curl with `--cacert`, or to Python with `REQUESTS_CA_BUNDLE` / `SSL_CERT_FILE`.
 
@@ -66,9 +66,9 @@ More models: `./model-manager deploy <name>` from the Toolkit Manager root (cata
 The OpenAI SDK, LangChain `ChatOpenAI`, CrewAI and LangGraph all read:
 
 ```bash
-OPENAI_BASE_URL=http://litellm.litellm.svc.cluster.local:4000/v1
-OPENAI_API_KEY=<virtual key>
-NO_PROXY=.svc,.cluster.local,localhost,127.0.0.1     # when the pod has proxy variables
+export OPENAI_BASE_URL=http://litellm.litellm.svc.cluster.local:4000/v1
+export OPENAI_API_KEY=<virtual key>
+export NO_PROXY=.svc,.cluster.local,localhost,127.0.0.1     # when the pod has proxy variables
 ```
 
 - Set the client timeout to at least 180 s. CPU inference under load is slow.

@@ -19,7 +19,7 @@ Check every row before the first install. Commands only read. Run them on each n
 |---|---|---|
 | Docker | `systemctl is-active docker` | Kubespray removes a running Docker, and its reset wipes the image store Docker uses. Do not install on a Docker host, or `docker save` and stop Docker first. |
 | Ports 80 and 443 | `ss -ltn '( sport = :80 or sport = :443 )'` | The gateway's LoadBalancer IP is the node IP. |
-| inotify limit | `sysctl fs.inotify.max_user_instances` | Kubespray sets 8192 (and `max_user_watches` 1048576) on every node. Nothing to do. |
+| inotify limit | `sysctl fs.inotify.max_user_instances` | Expected 8192: Kubespray sets it (and `max_user_watches` 1048576) on every node. A lower value means an older Toolkit Manager checkout or an override (agent-toolkit-troubleshoot skill, INS-25). |
 | Time sync | `timedatectl status \| grep synchronized` | Every node, for multi-node |
 | Existing Kubernetes leftovers | `ls /etc/kubernetes /var/lib/kubelet 2>/dev/null` | Leftovers from a failed install break the next one. `teardown kubernetes` cleans them, but it runs a Kubespray reset on every inventory node: ask the user first. |
 

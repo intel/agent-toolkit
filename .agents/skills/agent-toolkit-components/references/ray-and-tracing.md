@@ -43,8 +43,8 @@ If traces stop appearing, check Langfuse's ClickHouse pod for restarts: `kubectl
 | OTLP HTTP | `http://opentelemetry-collector.monitoring.svc.cluster.local:4318` |
 
 ```bash
-OTEL_EXPORTER_OTLP_ENDPOINT=http://opentelemetry-collector.monitoring.svc.cluster.local:4318
-OTEL_SERVICE_NAME=<your-agent>
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://opentelemetry-collector.monitoring.svc.cluster.local:4318
+export OTEL_SERVICE_NAME=<your-agent>
 ```
 
 The collector feeds Tempo, viewed in Grafana (`https://grafana.<base_domain_name>`).

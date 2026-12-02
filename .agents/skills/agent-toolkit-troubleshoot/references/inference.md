@@ -50,7 +50,7 @@ Classify by the JSON body (`error.type`, `error.message`) first. Status codes fo
 - **Main track:** `https://litellm-ui.<base_domain_name>/ui/`, sign in through Keycloak as a member of `platform-admins` (day-0 user `platform-admin`; first password in Secret `platform-bootstrap-admin`, key `value`, namespace `keycloak`; change it at first sign-in). The browser must also resolve and trust `keycloak.<base_domain_name>`. Password and master-key login are disabled.
 - **Release track:** `https://litellm.<base_domain_name>/ui/` with user `admin` and the master key as password. The trailing slash is required; without it the browser is redirected to an `http://` URL that fails.
 - **Main track, path mode:** the UI is at `https://<base_domain_name>/litellm/ui/`.
-- **Check URLs:** `kubectl get cm litellm-credentials -n litellm -o jsonpath='{.data}'` names the API host (`api_url` or `hostname`) and the UI host (`ui_url`; add `/ui/`). It holds no secrets.
+- **Check URLs:** `kubectl get cm litellm-credentials -n litellm -o jsonpath='{.data}'` names the API host (`api_url` or `hostname`) and the UI (`ui_url`, the full address). It holds no secrets.
 
 ### LLM-8 Traces stop appearing in Langfuse
 - **Check:** `kubectl get pods -n langfuse` and look at restarts of the ClickHouse pod: `kubectl describe pod -n langfuse <clickhouse-pod> | grep -A3 'Last State'`.

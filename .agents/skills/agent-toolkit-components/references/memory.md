@@ -4,7 +4,7 @@ Both services are inside the Istio ambient mesh with STRICT mTLS. A client pod m
 
 ## Redis Stack: short-term memory
 
-Use it for session and chat state, LangGraph checkpoints, semantic caches and RediSearch vector indexes. It is Redis Stack 7.4 with RediSearch loaded: one replica, password required, no TLS (the mesh encrypts traffic).
+Use it for session and chat state, LangGraph checkpoints, semantic caches and RediSearch vector indexes. It is open-source Redis 8.10.3 with search and JSON built in (toolkit revisions before #43, including the ones Toolkit Manager `release-1.2` and `release-2.0` pin, install Redis Stack 7.4): one replica, password required, no TLS (the mesh encrypts traffic).
 
 | | Value |
 |---|---|
@@ -15,7 +15,7 @@ Use it for session and chat state, LangGraph checkpoints, semantic caches and Re
 | Storage | 10Gi PVC `db-redis-stack-server-0` (`redis_stack_persistence_size`, fixed after the first install) |
 
 ```bash
-REDIS_URL=$(kubectl get secret redis-stack-server-credentials -n redis -o jsonpath='{.data.REDIS_URL}' | base64 -d)   # holds the password; do not echo
+export REDIS_URL=$(kubectl get secret redis-stack-server-credentials -n redis -o jsonpath='{.data.REDIS_URL}' | base64 -d)   # holds the password; do not echo
 ```
 
 ```python
