@@ -48,9 +48,9 @@ All keys are flat and live in `env/local/config.agent-toolkit.yaml`. The default
 |---|---|---|
 | `kuberay_enabled` | `false` | Install KubeRay on the next `install`. |
 | `kuberay_namespace` | `ray-system` | Namespace for the operator and the Ray cluster. The addresses on this page assume the default. |
-| `kuberay_operator_version` | `1.3.0` | Version of the upstream `kuberay-operator` chart. |
+| `kuberay_operator_version` | `1.8.0` | Version of the upstream `kuberay-operator` chart. |
 | `kuberay_release_name` | `ray-cluster` | Helm release and RayCluster name. The head Service is `<name>-head-svc`. |
-| `kuberay_ray_image` | `rayproject/ray:2.40.0-py312` | Image for head and workers. Clients must use the same Ray version and Python minor version. |
+| `kuberay_ray_image` | `rayproject/ray:2.60.1-py312` | Image for head and workers. Clients must use the same Ray version and Python minor version. |
 | `kuberay_worker_replicas` | `2` | Initial worker count. |
 | `kuberay_worker_min_replicas` | `1` | Autoscaler floor. |
 | `kuberay_worker_max_replicas` | `4` | Autoscaler ceiling. |
@@ -67,7 +67,7 @@ Example with the defaults written out:
 ```yaml
 # env/local/config.agent-toolkit.yaml
 kuberay_enabled: true
-kuberay_ray_image: rayproject/ray:2.40.0-py312
+kuberay_ray_image: rayproject/ray:2.60.1-py312
 kuberay_worker_replicas: 2
 kuberay_worker_min_replicas: 1
 kuberay_worker_max_replicas: 4
@@ -92,7 +92,7 @@ Worker sizing profiles:
 
 Limitations of the current role:
 
-- **`rayVersion`:** the RayCluster's `rayVersion` comes from the chart's `appVersion` (`2.40.0`). Changing `kuberay_ray_image` does not change it.
+- **`rayVersion`:** the RayCluster's `rayVersion` comes from the chart's `appVersion` (`2.60.1`). Changing `kuberay_ray_image` does not change it.
 - **Re-runs:** `install` runs `helm upgrade --install` for the operator and the RayCluster. A **failed** prior release is removed first, then reinstalled. To force a clean chart apply after a bad state, [remove KubeRay](#6-remove-kuberay) and install again.
 
 ## 1. Enable KubeRay
@@ -154,10 +154,10 @@ From outside the cluster, open `https://ray.<base_domain_name>/` (user `ray`, pa
 
 ## 3. Connect a Python client
 
-Install the Ray version that matches the cluster image (`2.40.0` by default), on the same Python minor version (`py312` means Python 3.12). A mismatch causes connection errors.
+Install the Ray version that matches the cluster image (`2.60.1` by default), on the same Python minor version (`py312` means Python 3.12). A mismatch causes connection errors.
 
 ```bash
-pip install "ray[default]==2.40.0"
+pip install "ray[default]==2.60.1"
 ```
 
 From a pod in the cluster:

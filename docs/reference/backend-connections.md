@@ -70,7 +70,7 @@ Isolated pods for agent-generated code. Full guide: [Agent sandbox](agent-sandbo
 |---|---|
 | **Namespace** | `agent-sandbox-system` |
 | **Router** | `sandbox-router-svc.agent-sandbox-system.svc.cluster.local:8080` |
-| **Version** | `v1.0.10` |
+| **Version** | `v1.0.12` |
 | **CRDs** | `sandboxes`, `sandboxtemplates`, `sandboxwarmpools` (`v1beta1`) |
 | **SDK** | `pip install k8s-agent-sandbox` |
 | **Default template** | `python-sandbox-template` |
@@ -128,7 +128,7 @@ Off unless `openshell_enabled: true`. That also needs `agent_sandbox_enabled: tr
 | **Gateway service** | `openshell.openshell-system.svc.cluster.local:8080` (gRPC, mTLS) |
 | **Sandbox namespace** | `openshell-sandboxes` |
 | **Client mTLS bundle** | Secret `openshell-client-tls` in `openshell-system` |
-| **CLI** | [OpenShell v0.1.6](https://github.com/NVIDIA/OpenShell/releases/tag/v0.1.6) |
+| **CLI** | [OpenShell v0.1.10](https://github.com/ai-openshell/openshell/releases/tag/v0.1.10) |
 | **Provider** | `genai-gateway` (`openshell sandbox create --provider genai-gateway`) |
 
 ```bash

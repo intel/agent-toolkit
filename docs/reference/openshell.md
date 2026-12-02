@@ -2,7 +2,7 @@
 
 [← Docs index](../README.md)
 
-[NVIDIA OpenShell](https://github.com/NVIDIA/OpenShell) adds a policy layer on top of the [agent sandbox](agent-sandbox.md). Its gateway creates sandboxes as `agents.x-k8s.io` Sandbox custom resources. A supervisor inside every sandbox enforces:
+[OpenShell](https://github.com/ai-openshell/openshell) adds a policy layer on top of the [agent sandbox](agent-sandbox.md). Its gateway creates sandboxes as `agents.x-k8s.io` Sandbox custom resources. A supervisor inside every sandbox enforces:
 
 - Egress default-deny, with per-host and per-binary allow rules, and HTTP method and path policy
 - Filesystem restrictions (Landlock, where the node kernel provides it) and seccomp
@@ -16,9 +16,9 @@ OpenShell is off by default (`openshell_enabled: false`). It needs `agent_sandbo
 
 | Component | Version |
 |---|---|
-| OpenShell Helm chart and images | `0.1.6` (`oci://ghcr.io/nvidia/openshell/helm-chart`) |
-| OpenShell CLI | `v0.1.6` GitHub release |
-| Agent sandbox | `v1.0.10` (`agent_sandbox_enabled: true`) |
+| OpenShell Helm chart and images | `0.1.10` (`oci://quay.io/ai-openshell/charts/openshell`, images `quay.io/ai-openshell/*`) |
+| OpenShell CLI | `v0.1.10` GitHub release (`ai-openshell/openshell`) |
+| Agent sandbox | `v1.0.12` (`agent_sandbox_enabled: true`) |
 | Model proxy | LiteLLM when `auth_type: litellm_vkey`. The provider step is skipped when LiteLLM is absent |
 | User authentication | Single-admin mode. The gateway is ClusterIP. Kubernetes RBAC gates access |
 | CNI | A CNI that enforces `NetworkPolicy` (Calico does) |
@@ -66,7 +66,7 @@ LiteLLM (:4000)                                  hosts allowed by the sandbox
 | Component | Used for | Changed |
 |---|---|---|
 | Kubernetes cluster | Gateway and sandbox pods | No |
-| Agent sandbox controller `v1.0.10` | Turns OpenShell `Sandbox` resources into pods | No |
+| Agent sandbox controller `v1.0.12` | Turns OpenShell `Sandbox` resources into pods | No |
 | LiteLLM (`auth_type: litellm_vkey`) | The only path from a sandbox to models | One additional virtual key |
 | Model backends behind LiteLLM | Reached through LiteLLM only | No |
 | Toolkit Manager (`config.agent-toolkit.yaml`, `./toolkit_manager.sh`) | Installs and re-runs OpenShell | New `openshell_enabled` switch |
@@ -136,9 +136,9 @@ Resume mode, which would skip OpenShell when the release is already `deployed` a
 ### Version pins
 
 ```yaml
-openshell_chart_version: "0.1.6"
-openshell_image_tag: "0.1.6"
-openshell_release_tag: "v0.1.6"
+openshell_chart_version: "0.1.10"
+openshell_image_tag: "0.1.10"
+openshell_release_tag: "v0.1.10"
 ```
 
 ### Settings
@@ -207,7 +207,7 @@ kubectl get networkpolicy -n openshell-sandboxes
 
 ### Connect the CLI
 
-Install the CLI from the [v0.1.6 release](https://github.com/NVIDIA/OpenShell/releases/tag/v0.1.6), then:
+Install the CLI from the [v0.1.10 release](https://github.com/ai-openshell/openshell/releases/tag/v0.1.10), then:
 
 ```bash
 kubectl port-forward -n openshell-system svc/openshell 8080:8080 &
@@ -252,7 +252,7 @@ openshell logs demo --source sandbox | grep DENIED
 openshell sandbox delete demo
 ```
 
-Without `--from`, sandboxes use the OpenShell community base image. Pass `--from <image>` for your own agent image, and `--policy <file>` to allow additional endpoints. The policy schema is in the [OpenShell policy reference](https://github.com/NVIDIA/OpenShell/blob/v0.1.6/docs/reference/policy-schema.mdx).
+Without `--from`, sandboxes use the OpenShell community base image. Pass `--from <image>` for your own agent image, and `--policy <file>` to allow additional endpoints. The policy schema is in the [OpenShell policy reference](https://github.com/ai-openshell/openshell/blob/v0.1.10/docs/how-it-works/policies/schema.mdx).
 
 ## Run OpenCode in a sandbox
 
@@ -469,7 +469,7 @@ The toolkit applies `eat-openshell-sandbox-pods` under the OpenShell egress poli
 
 ## Legacy 0.0.116 limitations
 
-These notes apply to deployments still running OpenShell 0.0.116. The toolkit default is 0.1.6.
+These notes apply to deployments still running OpenShell 0.0.116. The toolkit default is 0.1.10.
 
 - A credential placeholder copied into a request body fails the request. If an agent pastes `env` output into its model context, the supervisor rejects the request with `credential_injection_failed`. Redact `openshell:resolve:env:*` from tool output before sending it to the model.
 - Sandbox pod logs show warnings only. Policy decisions are written to a file inside the pod. Read them with `openshell logs <sandbox>`. Fluent Bit does not collect them.
@@ -502,7 +502,7 @@ print(urllib.request.urlopen(req).read().decode())'
 
 # 4. On the admin host, gateway remove keeps the client certificate files
 openshell gateway remove eat
-rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/openshell/gateways/eat" ~/.cache/eat/openshell-cli-v0.1.6
+rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/openshell/gateways/eat" ~/.cache/eat/openshell-cli-v0.1.10
 ```
 
 ## Troubleshooting
@@ -537,4 +537,4 @@ openshell logs <sandbox> --source sandbox
 - [Agent sandbox](agent-sandbox.md): the controller OpenShell uses, including [Kata](agent-sandbox.md#kata-containers)
 - [Backend connection reference](backend-connections.md#openshell): gateway address and the port-forward
 - [Configuration](../configuration/configuration.md): `openshell_enabled`
-- [NVIDIA OpenShell](https://github.com/NVIDIA/OpenShell) and the [v0.1.6 release](https://github.com/NVIDIA/OpenShell/releases/tag/v0.1.6)
+- [OpenShell](https://github.com/ai-openshell/openshell) and the [v0.1.10 release](https://github.com/ai-openshell/openshell/releases/tag/v0.1.10)
