@@ -51,7 +51,7 @@ Install output lines like `FAILED - RETRYING: ... Wait for ... (N retries left)`
 - **Fix:** add the label to the template's pod metadata, as both shipped templates have **(changes the cluster)**.
 
 ### SBX-9 `kubectl get --raw /api/v1/namespaces/agent-sandbox-system/services/sandbox-router-svc:8080/proxy/...` fails with `ServiceUnavailable`
-- **Why:** the namespace is meshed; the API server proxy cannot speak mTLS to it.
+- **Why:** the namespace is meshed, and the API server may not reach it through the mesh (it works on some installs).
 - **Fix:** use `kubectl port-forward -n agent-sandbox-system svc/sandbox-router-svc 8080:8080`.
 
 ## Kata Containers (infrastructure component, switches in `global_config.yaml`)
@@ -73,7 +73,7 @@ Install output lines like `FAILED - RETRYING: ... Wait for ... (N retries left)`
 
 ### KATA-3 `FailedCreatePodSandBox ... snapshotter devmapper was not found` on a worker (kata-fc)
 - **Why:** the node's tasks ran on the installer host instead, because the node has no `ansible_connection` in the inventory. The worker never got the devmapper thin-pool.
-- **Check:** `grep -n ansible_connection env/<env>/inventory/hosts.yaml`. On the node: `sudo ctr plugins ls | grep devmapper` (should be `ok`).
+- **Check:** `grep -n ansible_connection env/<env>/inventory/hosts.yaml`. On the node: `sudo <root>/.kubespray/bin/ctr plugins ls | grep devmapper` on a single-node install, or `sudo /usr/local/bin/ctr plugins ls | grep devmapper` on the nodes of a multi-node one (should be `ok`; `ctr` is not on root's PATH).
 - **Fix:** see INS-21 in `install.md` (an older main-track checkout, or a hand-written inventory), then re-run the install **(changes the cluster)**.
 
 ### KATA-4 After `teardown kubernetes`, the next Kata install fails on leftovers

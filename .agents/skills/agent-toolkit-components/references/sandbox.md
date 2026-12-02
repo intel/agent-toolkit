@@ -81,7 +81,7 @@ finally:
 - The kubelet rotates the token file. Read it again for each new client; a token read once at start-up expires.
 - The pod's ServiceAccount token must be mounted (do not set `automountServiceAccountToken: false`). The same ServiceAccount needs the Role above.
 - `warmpool="kata-pool"` runs the same code in a Kata microVM. A comment in `charts/agent-sandbox/kata-templates.yaml` shows `create_sandbox(template=...)`, which is wrong for SDK 1.0.10: the argument is `warmpool`.
-- `SandboxClient()` with no config uses a `kubectl port-forward` tunnel. That is for laptops, not pods.
+- `SandboxClient()` with no config opens its own `kubectl port-forward` tunnel, but cannot send a token, so this router answers 401. From a laptop, run `kubectl port-forward -n agent-sandbox-system svc/sandbox-router-svc 8080:8080` and use `SandboxDirectConnectionConfig(api_url="http://127.0.0.1:8080", extra_headers={"Authorization": f"Bearer {token}"})` with a token from `kubectl create token default -n agent-sandbox-system`.
 - `SandboxInClusterConnectionConfig` connects straight to the sandbox pod and times out: sandbox pods accept traffic only from the router.
 - The Python runtime image serves `POST /execute {"command": "..."}` on port 8888 and returns `stdout`, `stderr` and `exit_code`.
 

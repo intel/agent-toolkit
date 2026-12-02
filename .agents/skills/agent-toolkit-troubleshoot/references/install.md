@@ -59,7 +59,7 @@ sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -v ' EXEC ' | awk '{l[NR]=$0} END{for(i=
 - **Fix:** `./toolkit_manager.sh teardown kubernetes --env <env>`, then `install` **(changes the cluster)**.
 
 ### INS-8 `etcd : Configure | Ensure etcd is running` fails after an earlier teardown on the same host
-- **Check:** `sudo journalctl -u etcd -n 50 --no-pager; ls /var/lib/etcd`
+- **Check:** `sudo journalctl -u etcd -n 50 --no-pager; sudo ls /var/lib/etcd`
 - **Fix:** `teardown kubernetes` again (twice has been needed), then reinstall **(changes the cluster; rebuilds the cluster)**.
 
 ### INS-9 `kubectl missing. Run './toolkit_manager.sh configure' or install it manually.` after a teardown

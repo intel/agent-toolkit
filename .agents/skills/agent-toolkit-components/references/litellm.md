@@ -85,7 +85,7 @@ Classify a LiteLLM error by `error.type` and `error.message` in the JSON body, n
 | `budget_exceeded` | The key's budget is spent |
 | `expired_key` | The key has expired |
 | `key_model_access_denied` (or `team_model_access_denied`) | The key may not use this model |
-| `auth_error`, or no key | Missing or invalid key |
+| `auth_error` (no key sent) or `token_not_found_in_db` (unknown or deleted key) | Missing or invalid key |
 | `Invalid model name passed in model=...` (400) | Not a registered name; check `/v1/models` |
 | 500 with the guardrail prefix | Guardrail decision |
 | 429 with no LiteLLM error body | The external gateway's rate limit (600 a minute per client IP) |

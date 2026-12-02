@@ -8,7 +8,7 @@ Classify by the JSON body (`error.type`, `error.message`) first. Status codes fo
 
 | Status | Body or situation | Meaning | Entry |
 |---|---|---|---|
-| 400, 401, 403 or 429 | `error.type` `budget_exceeded`, `expired_key`, `key_model_access_denied`, `team_model_access_denied` or `auth_error` | A key problem: over budget, expired, model not allowed, or a missing or invalid key | LLM-1 |
+| 400, 401, 403 or 429 | `error.type` `budget_exceeded`, `expired_key`, `key_model_access_denied`, `team_model_access_denied`, `auth_error` or `token_not_found_in_db` | A key problem: over budget, expired, model not allowed, or a missing or invalid key | LLM-1 |
 | 400 | `Invalid model name passed in model=<x>` | The model is not registered under that name | LLM-2 |
 | 500 | starts with `Custom code guardrail execution failed: Blocked by the content-safety guardrail:` | The guardrail decided; read the reason | GRD-1 |
 | 500 | anything else | A backend or model error | MOD-* |

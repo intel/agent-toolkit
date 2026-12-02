@@ -27,7 +27,7 @@ kubectl port-forward -n openshell-system svc/openshell 8080:8080 &
 export NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}" no_proxy="127.0.0.1,localhost${no_proxy:+,$no_proxy}"
 dir="${XDG_CONFIG_HOME:-$HOME/.config}/openshell/gateways/eat/mtls"; mkdir -p "$dir" && chmod 700 "$dir"
 for k in ca.crt tls.crt tls.key; do
-  kubectl get secret openshell-client-tls -n openshell-system -o jsonpath="{.data.${k//./\\.}}" | base64 -d > "$dir/$k"
+  kubectl get secret openshell-client-tls -n openshell-system -o go-template="{{index .data \"$k\"}}" | base64 -d > "$dir/$k"
 done
 chmod 600 "$dir"/*
 openshell gateway add https://127.0.0.1:8080 --local --name eat
@@ -74,4 +74,4 @@ kubectl get pods,networkpolicy -n openshell-sandboxes
 kubectl logs -n openshell-system openshell-0 | sed 's/\x1b\[[0-9;]*m//g'
 ```
 
-The gateway log repeats `WARN ... Compute driver watch stream errored ... too old: Expired`. It is harmless.
+The gateway log repeats `WARN ... Kubernetes watcher stream error; waiting for kube-runtime recovery ... too old ... Expired` (0.0.116: `Compute driver watch stream errored`). It is harmless.

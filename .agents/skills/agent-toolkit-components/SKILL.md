@@ -64,7 +64,7 @@ Steps marked **(changes the cluster)** in the references create or change object
 | Symptom | Cause | Fix |
 |---|---|---|
 | Connection reset to any toolkit service | Namespace not in the mesh, or not allowed by LiteLLM | `references/namespace-onboarding.md` |
-| LiteLLM 400, 401, 403 or 429 about the key | Read `error.type` in the body: `budget_exceeded`, `expired_key`, `key_model_access_denied` or `auth_error`. The status code for each differs between LiteLLM versions. | Check the key with `/key/info`; `references/litellm.md` |
+| LiteLLM 400, 401, 403 or 429 about the key | Read `error.type` in the body: `budget_exceeded`, `expired_key`, `key_model_access_denied`, `auth_error` or `token_not_found_in_db`. The status code for each differs between LiteLLM versions. | Check the key with `/key/info`; `references/litellm.md` |
 | LiteLLM 500 `Blocked by the content-safety guardrail: ...` | Guardrail decision (or the guard is down) | Read the reason; agent-toolkit-troubleshoot skill, GRD-1 |
 | `WRONGPASS invalid username-password pair` | An old password (Redis was reinstalled), or a client that sends an empty username | Use the current `REDIS_URL` |
 | `expected 1536 dimensions, not N` | The pre-created pgvector tables are 1536-d | Create a table with your dimension |

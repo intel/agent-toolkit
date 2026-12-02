@@ -12,7 +12,7 @@ D=$(yq '.base_domain_name' env/<env>/global_config.yaml)
 
 ### NET-1 The browser or curl cannot reach `https://litellm.<domain>` (timeout, proxy error page, wrong host)
 Check the three things a client needs, in this order:
-1. **Name resolution.** `getent hosts litellm.$D` must return `$GW`. Without DNS, map the names in `/etc/hosts` (a host change; ask first): `litellm`, `litellm-ui` (main track), `keycloak`, `langfuse` and `grafana`, plus `vllm-sr` and `ray` when those are on. All map to `$GW`.
+1. **Name resolution.** `getent hosts litellm.$D` must return `$GW`. Without DNS, map the names in `/etc/hosts` (a host change; ask first): `litellm`, `litellm-ui` and `headlamp` (main track), `keycloak`, `langfuse` and `grafana`, plus `vllm-sr` and `ray` when those are on. All map to `$GW`.
 2. **Proxy.** With `https_proxy` set in the client shell or browser, `no_proxy` must include `.$D` (and the node IPs for kubectl). Test without the proxy: `curl --noproxy '*' ...`.
 3. **Trust.** With `gateway_tls_mode: selfsigned`, use the CA: `curl --cacert env/<env>/logs/toolkit-manager-ca.crt https://litellm.$D/v1/models -H "Authorization: Bearer <key>"`. Import that file into the browser or OS trust store, or set `REQUESTS_CA_BUNDLE` and `SSL_CERT_FILE` for Python clients. Do not use `-k` in instructions.
 
@@ -37,7 +37,7 @@ With `routing_mode: path` (main track) the API is `https://$D/litellm/v1` instea
 - **Fix:** send the expected credential, or give your route its own SecurityPolicy the way the shipped `*-no-auth` policies do **(changes the cluster)**.
 
 ### NET-5 The apiserver service proxy fails with `ServiceUnavailable` for a toolkit Service
-- **Why:** the Service's namespace is in the mesh.
+- **Why:** the Service's namespace is in the mesh, and the API server may not reach it through the mesh (it works on some installs).
 - **Fix:** use `kubectl port-forward` instead.
 
 ## Inside the cluster (Istio ambient mesh)
