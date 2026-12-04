@@ -29,6 +29,7 @@ Install output lines like `FAILED - RETRYING: ... Wait for ... (N retries left)`
 - **Fix:** pass `namespace="agent-sandbox-system"` and `warmpool="python-pool"` (or `"kata-pool"`).
 
 ### SBX-5 SDK or API `403 ... cannot create resource "sandboxclaims"`
+- **First read the namespace at the end of the message.** `in the namespace "default"` is SBX-4 (wrong namespace), not RBAC: fix the code, do not add a Role. If the pod has no Role either, the next run gives this 403 in `agent-sandbox-system`, and this entry applies.
 - **Why:** Kubernetes RBAC. The SDK creates claims with the caller's own credentials, so an agent pod needs a Role.
 - **Check:** `kubectl auth can-i create sandboxclaims.extensions.agents.x-k8s.io -n agent-sandbox-system --as=system:serviceaccount:<ns>:<sa>`
 - **Fix:** apply the Role and RoleBinding from the agent-toolkit-components skill (`references/sandbox.md`) **(changes the cluster)**.

@@ -296,6 +296,8 @@ After `init agent-toolkit`, open `ext/enterprise.agent-toolkit/` in your editor 
 
 The files are in `ext/` only when Toolkit Manager pins a toolkit revision that contains them; check with `ls ext/enterprise.agent-toolkit/AGENTS.md`. If they are missing, open a clone of this repository's `main` branch instead, and give the assistant the path of your Toolkit Manager checkout.
 
+Keep your assistant's permission prompts on (do not auto-approve commands). The skills tell the assistant to ask before changing anything, but in testing it sometimes tried a change first, and the permission prompt is what stopped it.
+
 ---
 
 ## Backend Connection Reference

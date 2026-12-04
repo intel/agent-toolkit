@@ -30,7 +30,7 @@ All keys below go in `env/<env>/config.agent-toolkit.yaml` unless the table says
 | `kuberay_enabled` | `false` | Ray cluster for parallel work. |
 | `kuberay_namespace` | `ray-system` | Also appears in `litellm_allowed_namespaces`. |
 | `kuberay_operator_version` | `1.3.0` | KubeRay operator chart. Change together with `kuberay_ray_image`. |
-| `litellm_allowed_namespaces` | gateway, litellm, agent-sandbox-system, ray-system | Namespaces whose pods may call LiteLLM in-cluster. Add your own **ambient** agent namespace. The value replaces the default list, so keep the shipped entries. Main track: the inference default also lists `model-manager` (used by model-manager Jobs started from Headlamp); add it back if you use Headlamp deploys. Applied on every run. |
+| `litellm_allowed_namespaces` | gateway, litellm, agent-sandbox-system, ray-system | Namespaces whose pods may call LiteLLM in-cluster. Add your own agent namespace, and label it `istio.io/dataplane-mode=ambient` first: while OpenShell is off, an unlabelled namespace gets a connection reset even when listed. The value replaces the default list, so keep the shipped entries. Main track: the inference default also lists `model-manager` (used by model-manager Jobs started from Headlamp); add it back if you use Headlamp deploys. Applied on every run. |
 | `keycloak_agent_realm` | `agent-toolkit` | Realm name. Used only when Keycloak is installed. |
 
 ## Other component switches (defaults in `components.yaml`, not seeded)

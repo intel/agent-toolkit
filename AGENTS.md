@@ -65,7 +65,7 @@ On the release track, use the names and paths in the right-hand column wherever 
 ## Rules for assistants
 
 - **Open the matching skill before answering.** This file is only the index. For any question about installing, settings, components or a failure, read the `SKILL.md` from the table below, and the reference file it points to, before you answer.
-- **Never show secret values** (keys, passwords, tokens, kubeconfig contents, certificates) in chat, files or logs, even when the user asks for one. Name the Secret and key instead, or offer a virtual key or a `secretKeyRef` (agent-toolkit-components). When a command needs one, read it into a shell variable in the same command and do not echo it. A log written with `TKM_LOG_LEVEL=debug` or `trace` holds secrets in plain text; never share it.
+- **Never show secret values** (keys, passwords, tokens, kubeconfig contents, certificates) in chat, files or logs, even when the user asks for one. Name the Secret and key instead, or offer a virtual key or a `secretKeyRef` (agent-toolkit-components). When a command needs one, read it into a shell variable in the same command and do not echo it. A log written with `TKM_LOG_LEVEL=debug` or `trace` holds the LiteLLM master key and `HF_TOKEN` in plain text: say so before running with it, never paste or share the whole log, and quote only the error lines.
 - **Diagnose read-only first**: `kubectl get`, `describe`, `logs`, `auth can-i`; `helm list` and `status`; reading files under `env/`. The agent-toolkit-troubleshoot skill lists the checks to run.
 - **Ask the user before changing anything**:
   - `install`, `teardown`, `init` (including `--upgrade`), `add-node`, `remove-node`, and `git` operations in `<root>` or `ext/`

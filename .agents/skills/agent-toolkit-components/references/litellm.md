@@ -22,6 +22,8 @@ From outside, trust the gateway CA when TLS is self-signed: `env/<env>/logs/tool
 - **Master key**: Secret `litellm-master-key`, key `master_key`, namespace `litellm`. Admin only, for minting and managing keys. Never put it in agent code or config.
 - **Virtual key**: one per agent, limited to the models it needs, with a budget and an expiry.
 
+For an agent pod to call LiteLLM, its namespace must be labelled `istio.io/dataplane-mode=ambient` and listed in `litellm_allowed_namespaces` (`namespace-onboarding.md`); otherwise its calls get a connection reset. (While OpenShell is on, LiteLLM also accepts pods outside the mesh.)
+
 Mint a virtual key and store it as Secret `<agent>-litellm` in the agent's namespace **(changes the cluster)**. The keys go into variables and are never printed or written to a file:
 
 ```bash

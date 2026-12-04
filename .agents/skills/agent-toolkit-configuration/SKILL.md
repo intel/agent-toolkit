@@ -46,7 +46,7 @@ So:
 | Run on a 128 GB node | `llm_services_autodeploy_models: ["qwen2-5-coder-7b"]` before installing |
 | Turn the guardrail on or off | `guardrails_enabled` (config.agent-toolkit); see section 4, it needs more than the switch |
 | Turn on the semantic router | `vllm_sr_enabled: true` (config.inference) |
-| Let another namespace call LiteLLM | add it to `litellm_allowed_namespaces` (config.agent-toolkit), keeping the shipped entries |
+| Let another namespace call LiteLLM | first label the namespace `istio.io/dataplane-mode=ambient` (without it, calls to Redis, pgvector and the sandbox router get a connection reset, and so do calls to LiteLLM while OpenShell is off), then add it to `litellm_allowed_namespaces` (config.agent-toolkit), keeping the shipped entries. All steps: agent-toolkit-components, `references/namespace-onboarding.md` |
 | Keep `litellm.<domain>` API-only | `litellm_public_paths: [...]` with API paths only. Main track: the admin UI stays on `litellm-ui.<domain>` behind Keycloak. Release track: a non-empty list also unpublishes the UI (port-forward only). |
 | Move Redis or pgvector storage | `redis_stack_storage_class`, `pgvector_storage_class` (before the first install) |
 | Set the proxy | `http_proxy`, `https_proxy`, `no_proxy` (global_config) |
