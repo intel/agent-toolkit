@@ -52,5 +52,5 @@ Toolkit namespaces are in the ambient mesh with STRICT mTLS. **A policy denial i
 | Timeout (not reset) from code **inside an Agent Sandbox** | By design: sandbox egress is public internet only | agent-toolkit-components skill, `references/sandbox.md` |
 | `Connection refused` | Nothing listening: wrong port, pod restarting, or a port-forward ended | `kubectl get endpointslices -n <ns> -l kubernetes.io/service-name=<svc>`. Ports: LiteLLM 4000, router 8080, Ray client 10001, Postgres 5432, Redis 6379 |
 | HTTP 403 with body `RBAC: access denied` | An L7 policy. The toolkit creates none, so someone added a waypoint or an AuthorizationPolicy with HTTP rules. | `kubectl get authorizationpolicy -A -o yaml \| grep -B3 -A10 -E 'methods\|paths'`; `kubectl get gateway -A` |
-| `403 ... cannot create resource "sandboxclaims"` | Kubernetes RBAC, not the mesh | `components.md` SBX-5 |
+| `403 ... cannot create resource "sandboxclaims"` | Not the mesh. `... in the namespace "default"`: wrong namespace in the code. Any other namespace: Kubernetes RBAC | `components.md` SBX-4, SBX-5 |
 | OpenShell sandbox: `403 Forbidden` from the proxy, curl exit 56 or `000` | The OpenShell policy blocked that host | `openshell logs <name> --source sandbox \| grep DENIED` |

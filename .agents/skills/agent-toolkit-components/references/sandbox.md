@@ -16,13 +16,15 @@ The namespace is fixed. Upstream manifests and both templates hard-code `agent-s
 
 ## Three things the SDK needs
 
-1. **`namespace="agent-sandbox-system"` on every call.** The SDK defaults to `"default"`. With the default you get one of:
+1. **`namespace="agent-sandbox-system"` on every call that takes it**, for example `create_sandbox()`, `get_sandbox()`, `list_all_sandboxes()`, `delete_sandbox()`. Not on `SandboxClient()`, which has no such argument. The SDK defaults to `"default"`. With the default you get one of:
    - `SandboxWarmPoolNotFoundError("SandboxWarmPool requested does not exist: ...")`
    - from a pod whose Role is only in `agent-sandbox-system`, an immediate 403 `cannot create resource "sandboxclaims" ... in the namespace "default"`. That is a namespace mistake, not missing RBAC.
 2. **A ServiceAccount token for the router.** The router rejects a call without `Authorization: Bearer <token>` with HTTP 401. It only authenticates: any valid ServiceAccount token of this cluster is accepted. In a pod, use the pod's own token (`/var/run/secrets/kubernetes.io/serviceaccount/token`). From a laptop, `kubectl create token <sa> -n <ns>` gives a one-hour token; do not add `--audience`, because the router checks the token against the API server's own audience.
 3. **Kubernetes RBAC for the caller.** The SDK creates `SandboxClaim`s itself through the Kubernetes API, and the router does not do it for you. A laptop with an admin kubeconfig already has the access. An agent **pod** needs a Role and RoleBinding (below), otherwise it gets `403 ... cannot create resource "sandboxclaims"`.
 
 ## RBAC for an in-cluster agent **(changes the cluster)**
+
+The agent's namespace must also be labelled `istio.io/dataplane-mode=ambient` (`namespace-onboarding.md`), otherwise calls to the router get a connection reset.
 
 Replace `<agent-ns>` and `<agent-sa>`. This covers the Kubernetes API calls the 1.0.10 SDK makes. It does not read pods.
 

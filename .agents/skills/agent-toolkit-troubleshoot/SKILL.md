@@ -1,6 +1,6 @@
 ---
 name: agent-toolkit-troubleshoot
-description: Diagnose and fix Intel® Agent Toolkit problems. Use when someone says "my install fails", "teardown is stuck", "health check my toolkit", "LiteLLM returns 401", "my model never gets Ready", "my agent gets connection reset", "the sandbox returns 401" or "I cannot open the LiteLLM UI", or when anything in the stack fails or behaves unexpectedly. Covers failed installs or teardowns (toolkit_manager.sh, Kubespray, kubeadm, preflight), unhealthy components (Agent Sandbox, Kata, OpenShell, Redis, pgvector, KubeRay, Keycloak realm), LiteLLM errors (401, 403, 400 invalid model, 500 guardrail blocks, 413, timeouts), model pods Pending, OOMKilled or never Ready, mesh connection resets, and client access (DNS, proxy, self-signed CA, LiteLLM UI). Starts with the installer's validate command, a short set of read-only kubectl checks and the install log, then matches the symptom to a catalog of known failures with the exact check and fix.
+description: Diagnose and fix Intel® Agent Toolkit problems. Use when someone says "my install fails", "teardown is stuck", "health check my toolkit", "LiteLLM returns 401", "my model never gets Ready", "my agent gets connection reset", "sandbox creation fails", "the sandbox returns 401 or 403" or "I cannot open the LiteLLM UI", or when anything in the stack fails or behaves unexpectedly. Covers failed installs or teardowns (toolkit_manager.sh, Kubespray, kubeadm, preflight), unhealthy components (Agent Sandbox, Kata, OpenShell, Redis, pgvector, KubeRay, Keycloak realm), LiteLLM errors (401, 403, 400 invalid model, 500 guardrail blocks, 413, timeouts), model pods Pending, OOMKilled or never Ready, mesh connection resets, and client access (DNS, proxy, self-signed CA, LiteLLM UI). Starts with the installer's validate command, a short set of read-only kubectl checks and the install log, then matches the symptom to a catalog of known failures with the exact check and fix.
 ---
 
 # Troubleshoot Intel® Agent Toolkit
@@ -54,7 +54,11 @@ Search the references for the exact error text first, for example `grep -rn 'too
 | `kubeadm init` times out after about 16 minutes (release track) | No systemd-resolved on the host | INS-6 |
 | `https://litellm.<domain>` does not open | DNS or hosts entry, proxy, self-signed CA, or the UI URL | NET-1, LLM-7 |
 | HTTP 500 `Blocked by the content-safety guardrail: ...` | Usually a correct block; or the guard model is not Ready | GRD-1, GRD-2 |
-| Agent gets connection reset, or the sandbox SDK fails with 401 or 403 | Namespace not in the mesh or not allowed; ServiceAccount token; RBAC | NET table, SBX-5, SBX-6 |
+| Agent gets `Connection reset by peer` or `ConnectionResetError: [Errno 104]` from a toolkit service | Namespace not labelled `istio.io/dataplane-mode=ambient`, or not allowed by LiteLLM | NET table |
+| Sandbox SDK 403 `cannot create resource "sandboxclaims" ... in the namespace "default"` | Wrong namespace in the code (the SDK default is `default`), not RBAC | SBX-4 |
+| Sandbox SDK 403 `cannot create resource "sandboxclaims"` in `agent-sandbox-system` | No Role for the pod's ServiceAccount | SBX-5 |
+| Sandbox SDK `SandboxRequestError` with `status_code` 401 | No ServiceAccount token, an expired one, or one made with `--audience` | SBX-6 |
+| Embeddings request rejected with HTTP 400 (or rerank HTTP 500) through LiteLLM | The model is registered as `openai/<name>` with no `mode` | LLM-3 |
 | Docker images on the node are gone | Kubespray removes Docker | INS-4 |
 | Multi-node: Kata fails on workers, or preflight FAILs | `ansible_connection` missing, or time not in sync | INS-21, INS-22 |
 
