@@ -5,6 +5,7 @@ import ast
 import datetime
 import hashlib
 import os
+import tempfile
 import types
 import unittest
 
@@ -135,6 +136,23 @@ class CommandTest(unittest.TestCase):
         cmd = sandbox._sh("echo 'it''s'; id")
         self.assertTrue(cmd.startswith("sh -c '"))
         self.assertIn("HOME=/tmp", cmd)
+
+
+class RouterTokenTest(unittest.TestCase):
+    def test_each_request_carries_the_current_service_account_token(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "token")
+            sent = []
+            self.addCleanup(setattr, sandbox, "ROUTER_TOKEN_PATH", sandbox.ROUTER_TOKEN_PATH)
+            self.addCleanup(setattr, sandbox, "_send", sandbox._send)
+            sandbox.ROUTER_TOKEN_PATH = path
+            sandbox._send = lambda self, method, endpoint, **kw: sent.append(kw["headers"])
+            for value in ("first\n", "rotated\n"):
+                with open(path, "w") as fh:
+                    fh.write(value)
+                sandbox._send_with_auth(None, "POST", "execute", headers={"X-Sandbox-ID": "s"})
+        self.assertEqual([h["Authorization"] for h in sent], ["Bearer first", "Bearer rotated"])
+        self.assertEqual(sent[0]["X-Sandbox-ID"], "s")
 
 
 class OperatorContractTest(unittest.TestCase):
