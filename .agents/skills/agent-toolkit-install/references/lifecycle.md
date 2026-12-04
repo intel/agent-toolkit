@@ -43,7 +43,7 @@ Observed in validation runs (single node, behind a proxy); expect variation with
 3. The read-only health checks in the agent-toolkit-troubleshoot skill (step 1), for what `validate` does not cover: restarting pods, mesh labels, the gateway address and client name resolution.
 4. Client access: map these names under `.<base_domain_name>` to the gateway IP:
    - always: `litellm`, `langfuse`, `grafana`
-   - main track: also `litellm-ui` and `keycloak`
+   - main track: also `litellm-ui`, `keycloak` and `headlamp`
    - with KubeRay: `ray`; with the semantic router: `vllm-sr`
 
    `kubectl get httproute -A -o jsonpath='{range .items[*]}{.spec.hostnames}{"\n"}{end}' | sort -u` lists every published host. Trust `env/<env>/logs/toolkit-manager-ca.crt`. See the agent-toolkit-troubleshoot skill (`references/network.md`) for the exact commands.

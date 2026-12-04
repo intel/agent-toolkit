@@ -9,8 +9,8 @@ The newest file in `env/<env>/logs/` is the last run: `<action>-<target>-<timest
 ```bash
 log=$(ls -t env/<env>/logs/*.log | head -1)
 sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -n -A4 'PLAY RECAP' | tail -20      # which pass failed
-# real errors only: fatal lines with no "...ignoring" in the next 6 lines, with the 8 lines after each
-sed 's/\x1b\[[0-9;]*m//g' "$log" | awk '{l[NR]=$0} END{for(i=1;i<=NR;i++) if(l[i]~/fatal:/) {ign=0; for(k=1;k<=6;k++) if(l[i+k]~/^\.\.\.ignoring/) ign=1; if(ign) continue; for(j=i-2;j<=i+8&&j<=NR;j++) if(j>0) print j": "l[j]; print "--"}}' | tail -60
+# real errors only: fatal lines with no "...ignoring" in the next 6 lines, with the 8 lines after each (EXEC lines, which hold secrets in a debug log, are left out)
+sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -v ' EXEC ' | awk '{l[NR]=$0} END{for(i=1;i<=NR;i++) if(l[i]~/fatal:/) {ign=0; for(k=1;k<=6;k++) if(l[i+k]~/^\.\.\.ignoring/) ign=1; if(ign) continue; for(j=i-2;j<=i+8&&j<=NR;j++) if(j>0) print j": "l[j]; print "--"}}' | tail -60
 ```
 
 - A `fatal:` followed by `...ignoring` is harmless. Kubespray probes things on a fresh install (`etcd --version`, `calicoctl.sh get ...`).
@@ -59,7 +59,7 @@ sed 's/\x1b\[[0-9;]*m//g' "$log" | awk '{l[NR]=$0} END{for(i=1;i<=NR;i++) if(l[i
 - **Fix:** `./toolkit_manager.sh teardown kubernetes --env <env>`, then `install` **(changes the cluster)**.
 
 ### INS-8 `etcd : Configure | Ensure etcd is running` fails after an earlier teardown on the same host
-- **Check:** `sudo journalctl -u etcd -n 50 --no-pager; ls /var/lib/etcd`
+- **Check:** `sudo journalctl -u etcd -n 50 --no-pager; sudo ls /var/lib/etcd`
 - **Fix:** `teardown kubernetes` again (twice has been needed), then reinstall **(changes the cluster; rebuilds the cluster)**.
 
 ### INS-9 `kubectl missing. Run './toolkit_manager.sh configure' or install it manually.` after a teardown

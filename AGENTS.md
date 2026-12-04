@@ -60,7 +60,7 @@ Toolkit Manager `release-1.2` installs an older toolkit and inference layer than
 | model-manager | `list`, `deploy`, `undeploy`, `--hfid` | `deploy`, `undeploy` |
 | URL layout | `routing_mode: subdomain` (default) or `path` in `global_config.yaml` | Subdomains only |
 
-On the release track, use the names and paths in the right-hand column wherever the skills give the main-track ones.
+On the release track, use the names and paths in the right-hand column wherever the skills give the main-track ones. The Agent Sandbox and OpenShell recipes in the skills are for the main track; on the release track follow `<root>/ext/enterprise.agent-toolkit/docs/agent-sandbox.md` and `docs/openshell.md`, which match its Agent Sandbox v0.5.0 and OpenShell 0.0.116.
 
 ## Rules for assistants
 
