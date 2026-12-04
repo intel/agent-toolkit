@@ -31,7 +31,8 @@ logger = logging.getLogger("mcp-sandbox")
 
 ROUTER_URL = os.environ.get("SANDBOX_ROUTER_URL",
                             "http://sandbox-router-svc.agent-sandbox-system.svc.cluster.local:8080")
-ROUTER_AUTH_TOKEN = os.environ.get("ROUTER_AUTH_TOKEN", "")
+# The router accepts any ServiceAccount token (TokenReview); this pod's own is mounted here.
+ROUTER_TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token"  # nosec B105: a path
 NAMESPACE = os.environ.get("SANDBOX_NAMESPACE", "agent-sandbox-system")
 WARMPOOL = os.environ.get("SANDBOX_WARMPOOL", "claw-agent-pool")
 IDLE_TIMEOUT = int(os.environ.get("SANDBOX_IDLE_TIMEOUT_SECONDS", "1800"))
@@ -53,15 +54,23 @@ for _key in ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"):
 _ENV_PREFIX = "".join(f"export {k}={shlex.quote(v)}; " for k, v in _ENV.items()) + \
     'export PATH="/tmp/.local/bin:$PATH"; '
 
-if ROUTER_AUTH_TOKEN:
-    # The SDK has no header option, so the router's bearer token is added per request.
-    _send = _connector.SandboxConnector.send_request
 
-    def _send_with_auth(self, method, endpoint, **kwargs):
-        kwargs["headers"] = {"Authorization": f"Bearer {ROUTER_AUTH_TOKEN}", **(kwargs.get("headers") or {})}
-        return _send(self, method, endpoint, **kwargs)
+def _router_token():
+    with open(ROUTER_TOKEN_PATH) as fh:
+        return fh.read().strip()
 
-    _connector.SandboxConnector.send_request = _send_with_auth
+
+# The kubelet rotates the token file, so the token is read per request rather than set once
+# in the SDK's extra_headers.
+_send = _connector.SandboxConnector.send_request
+
+
+def _send_with_auth(self, method, endpoint, **kwargs):
+    kwargs["headers"] = {"Authorization": f"Bearer {_router_token()}", **(kwargs.get("headers") or {})}
+    return _send(self, method, endpoint, **kwargs)
+
+
+_connector.SandboxConnector.send_request = _send_with_auth
 
 mcp = FastMCP("sandbox")
 _client = None
