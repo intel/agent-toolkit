@@ -751,7 +751,7 @@ function ToolsDenyEditor({
           )}
           <div className="mt-2 flex gap-2">
             <Input
-              type="text" placeholder="github__list_issues, github__create_branch, execute_python" value={t}
+              type="text" placeholder="github__list_issues, github__create_branch, exec" value={t}
               onChange={(e) => setT(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addTool(); } }}
               className="flex-1"

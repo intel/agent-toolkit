@@ -261,7 +261,7 @@ export default function NewAgentPage() {
               </div>
               <div className="mt-2 flex gap-2">
                 <Input
-                  type="text" placeholder="github__list_issues, github__create_branch, execute_python" value={tdInput}
+                  type="text" placeholder="github__list_issues, github__create_branch, exec" value={tdInput}
                   onChange={(e) => setTdInput(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addToolsDeny(); } }}
                   className="flex-1"

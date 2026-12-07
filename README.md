@@ -138,7 +138,7 @@ Enables agents to safely execute code and run arbitrary actions in isolated envi
 
 **Default provider:** `kubernetes-sigs/agent-sandbox`
 
-**Optional provider:** [NVIDIA OpenShell](docs/openshell.md) — policy-enforced sandboxes on top of Agent Sandbox (egress default-deny, L7 rules, Landlock, credential isolation with GenAI Gateway keys). Enable with `openshell_enabled: true` in `config.agent-toolkit.yaml`.
+**Optional provider:** [NVIDIA OpenShell](docs/openshell.md) — policy-enforced sandboxes on top of Agent Sandbox (egress default-deny, L7 rules, Landlock, credential isolation with GenAI Gateway keys). Enable with `openshell_enabled: true` in `config.agent-toolkit.yaml`; always on with `claw_enabled`, since every claw agent runs in an OpenShell sandbox.
 
 ---
 
