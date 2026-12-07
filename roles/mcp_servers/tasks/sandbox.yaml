@@ -1,8 +1,9 @@
 ---
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-# Sandbox prerequisites: the template and pool claims come from, the router token, and the
-# operator's grant to delete an agent's claims when it is suspended or deleted.
+# Sandbox prerequisites: the template and pool claims come from, and the operator's grant to
+# delete an agent's claims when it is suspended or deleted. The sandbox server calls the router
+# with its own ServiceAccount token.
 
 # Cluster DNS, a writable HOME, and egress to the internet or the corporate proxy (pip, git).
 - name: "mcp_servers | sandbox | Create the agent sandbox template"
@@ -71,31 +72,14 @@
         replicas: 0
         sandboxTemplateRef: {name: "{{ mcp_servers_sandbox_template }}"}
 
-- name: "mcp_servers | sandbox | Read the router token"
-  kubernetes.core.k8s_info:
-    kind: Secret
-    name: "{{ mcp_servers_sandbox_router_secret }}"
-    namespace: "{{ mcp_servers_sandbox_namespace }}"
-  register: _mcp_router
-  no_log: true
-  failed_when: >-
-    _mcp_router.resources | default([]) | length == 0 or
-    'ROUTER_AUTH_TOKEN' not in (_mcp_router.resources[0].data | default({}))
-
-- name: "mcp_servers | sandbox | Copy the router token"
+# Left by installs before agent-sandbox v1.0.10, whose router took a shared token.
+- name: "mcp_servers | sandbox | Remove the old router token copy"
   kubernetes.core.k8s:
-    state: present
-    definition:
-      apiVersion: v1
-      kind: Secret
-      type: Opaque
-      metadata:
-        name: mcp-sandbox-router
-        namespace: "{{ agent_operator_namespace }}"
-        labels: {app.kubernetes.io/managed-by: mcp-servers-role}
-      data:
-        token: "{{ _mcp_router.resources[0].data.ROUTER_AUTH_TOKEN }}"
-  no_log: true
+    state: absent
+    api_version: v1
+    kind: Secret
+    name: mcp-sandbox-router
+    namespace: "{{ agent_operator_namespace }}"
 
 - name: "mcp_servers | sandbox | Let the operator delete agents' claims"
   kubernetes.core.k8s:
