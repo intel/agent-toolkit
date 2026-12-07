@@ -1,10 +1,12 @@
 # Copyright (C) 2025-2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""openshell adapter: policy, config, workspace and sandbox lifecycle, against fakes."""
+"""The runtime and the OpenClaw harness: wiring, policy, config, workspace and sandbox lifecycle,
+against fakes."""
 import base64
 import json
 import types
 import unittest
+import urllib.parse
 
 from google.protobuf import json_format
 
@@ -161,7 +163,7 @@ def _ctx(name="oss", username="vkumar4", skills=("shell", "github"), allowlist=(
     return types.SimpleNamespace(
         name=name, namespace=f"agent-{username}-{name}", cr_namespace=f"user-{username}",
         owner=f"{username}@example.com", skills=list(skills), custom_tools=[], tools_deny=[],
-        github_token="ghp-own", model={}, model_api_key=None, workspace_files=files or {},
+        github_token="ghp-own", model={}, workspace_files=files or {}, runtime="openclaw",
         spec={"webFetchAllowlist": list(allowlist)}, logger=_Logger())
 
 
@@ -171,7 +173,6 @@ def _adapter(env=None, client=None, workspaces=None, mesh=False, litellm=None):
     core = types.SimpleNamespace(
         k8s=types.SimpleNamespace(client=k8s), tools=lambda: TOOLS, mesh_ambient=mesh,
         identity_proxy_port_base=8901, identity_proxy_port_span=16,
-        web_fetch_proxy_enabled=False, web_fetch_proxy_port=8888,
         apply_identity_proxy=lambda name, ns, routes, logger, tool_credentials=None: routes_applied.append(routes))
     cfg = oa.config_from_env({"MODEL_ID": "qwen", "MODEL_PROVIDER": "genai-gateway",
                               "MODEL_BASE_URL": "http://ai-gateway.envoy-gateway-system.svc.cluster.local/v1",
@@ -531,7 +532,7 @@ class ContextWindowTest(unittest.TestCase):
     def test_an_unknown_size_is_the_conservative_fallback_with_a_note(self):
         a, _ = self._adapter([], _ModelServers({}))
         size, notes = self._size(a, {"id": "unlisted"})
-        self.assertEqual(size, oa.claw_adapter.FALLBACK_CONTEXT_WINDOW)
+        self.assertEqual(size, oa.FALLBACK_CONTEXT_WINDOW)
         self.assertIn("unknown", notes[0])
 
     def test_a_model_under_the_minimum_is_noted(self):
@@ -812,6 +813,117 @@ class LifecycleTest(unittest.TestCase):
     def test_service_host_is_what_the_gateway_route_targets(self):
         self.assertEqual(oa.service_host("agent-vkumar4-oss", "oss"),
                          "agent-vkumar4-oss--oss--openclaw.openshell.localhost")
+
+
+class WiringTest(unittest.TestCase):
+    """MCP servers reach identity tools only through the agent's identity proxy."""
+
+    def _wiring(self, skills=("github", "shell"), tools=None, span=16, github_token="ghp-own"):
+        a, *_ = _adapter()
+        if tools is not None:
+            a.core.tools = lambda: tools
+        a.identity_proxy_port_span = span
+        ctx = _ctx(skills=skills)
+        ctx.github_token = github_token
+        return ctx, *a._mcp_wiring(ctx)
+
+    def test_every_identity_tool_has_a_route_and_points_at_it(self):
+        ctx, servers, routes = self._wiring()
+        self.assertEqual(set(servers), {"memory", "github"})  # memory is always on
+        for skill, server in servers.items():
+            split = urllib.parse.urlsplit(server["url"])
+            self.assertEqual(split.hostname, f"identity-proxy.{ctx.namespace}.svc.cluster.local")
+            self.assertEqual(routes[split.port], {"url": TOOLS[skill]["url"], "scope": f"mcp-{skill}",
+                                                  **({"credHeaders": {"X-Agent-Github-Token": "github_token"}}
+                                                     if skill == "github" else {})})
+            self.assertEqual(split.path, "/sse")
+
+    def test_ports_are_stable_across_reconciles(self):
+        self.assertEqual(self._wiring(("github", "shell"))[2], self._wiring(("shell", "github"))[2])
+
+    def test_the_excluded_sandbox_tool_moves_no_other_tool_s_port(self):
+        tools = {**TOOLS, "web": {"url": "http://mcp-web.tools.svc:8000/sse", "requiresIdentity": True,
+                                  "alwaysOn": False, "aliases": []}}
+        _, _, with_shell = self._wiring(("shell", "web"), tools)
+        _, _, without = self._wiring(("web",), tools)
+        self.assertEqual({r["scope"]: p for p, r in with_shell.items()}["mcp-web"], 8903)  # after sandbox's 8902
+        self.assertNotIn("mcp-sandbox", {r["scope"] for r in with_shell.values()})
+        self.assertEqual({r["scope"]: p for p, r in without.items()}["mcp-web"], 8902)
+
+    def test_span_overflow_omits_the_tool_instead_of_calling_it_unproxied(self):
+        ctx, servers, routes = self._wiring(span=1)
+        self.assertEqual(len(routes), 1)
+        self.assertTrue(any("exceeds" in w for w in ctx.logger.warnings))
+        self.assertTrue(all("identity-proxy" in s["url"] for s in servers.values()))
+
+    def test_the_pat_is_in_neither_the_config_nor_the_route_and_only_github_names_its_file(self):
+        ctx, servers, routes = self._wiring()
+        self.assertNotIn("ghp-own", json.dumps(servers) + json.dumps(routes))
+        self.assertEqual([r["scope"] for r in routes.values() if "credHeaders" in r], ["mcp-github"])
+        self.assertEqual(oa.OpenShellAdapter._tool_credentials(ctx), {"github_token": "ghp-own"})
+
+    def test_no_pat_means_no_header_and_an_empty_secret(self):
+        ctx, _, routes = self._wiring(github_token="")
+        self.assertFalse([r for r in routes.values() if "credHeaders" in r])
+        self.assertEqual(oa.OpenShellAdapter._tool_credentials(ctx), {})
+
+    def test_an_unregistered_skill_wires_nothing_and_a_tool_without_identity_is_called_directly(self):
+        self.assertEqual(set(self._wiring(("github",), {"memory": TOOLS["memory"]})[1]), {"memory"})
+        docs = {"docs": {"url": "http://docs.tools.svc:8000/sse", "requiresIdentity": False,
+                         "alwaysOn": True, "aliases": []}}
+        _, servers, routes = self._wiring((), docs)
+        self.assertEqual((servers["docs"]["url"], routes), ("http://docs.tools.svc:8000/sse", {}))
+
+
+class ContextWindowTest(unittest.TestCase):
+    def _vars(self, model=None):
+        a, *_ = _adapter(env={"MODEL_CONTEXT_WINDOW": "32768"})
+        ctx = _ctx()
+        ctx.model = model or {}
+        return ctx, a._model_vars(ctx)
+
+    def test_the_cluster_size_and_an_agent_s_own_size_carry_no_note(self):
+        ctx, v = self._vars()
+        self.assertEqual((v["model_ref"], v["context_window"], ctx.model_notes), ("genai-gateway/qwen", 32768, []))
+        ctx, v = self._vars({"id": "other", "contextWindow": 65536})
+        self.assertEqual((v["context_window"], ctx.model_notes), (65536, []))
+
+    def test_another_model_without_a_size_gets_the_fallback_not_the_harness_s_default(self):
+        ctx, v = self._vars({"id": "other"})
+        self.assertEqual((v["model_id"], v["context_window"]), ("other", oa.FALLBACK_CONTEXT_WINDOW))
+        self.assertIn("unknown", ctx.model_notes[0])
+
+    def test_a_size_under_the_minimum_is_noted(self):
+        ctx, v = self._vars({"id": "other", "contextWindow": 16384})
+        self.assertEqual(v["context_window"], 16384)
+        self.assertIn("under the 32768", ctx.model_notes[0])
+
+
+class OpenClawConfigTest(unittest.TestCase):
+    def _config(self, ctx=None, env=None):
+        a, *_ = _adapter(env=env)
+        return json.loads(a._config_json(ctx or _ctx()))
+
+    def test_agent_supplied_model_fields_cannot_inject_config(self):
+        evil = 'x"\n  sidecars: [{name: pwn, image: evil}]\n#'
+        ctx = _ctx()
+        ctx.model = {"id": evil, "name": evil}
+        cfg = self._config(ctx)
+        models = cfg["models"]["providers"]["genai-gateway"]["models"]
+        self.assertEqual(models, [{"id": evil, "name": evil, "contextWindow": oa.FALLBACK_CONTEXT_WINDOW}])
+        self.assertNotIn("sidecars", cfg)
+
+    def test_plugins_and_mcp_are_always_present_and_optional_blocks_omitted(self):
+        cfg = self._config(_ctx(skills=()))
+        self.assertEqual(cfg["plugins"], {"allow": []})
+        self.assertIn("servers", cfg["mcp"])
+        self.assertNotIn("memory", cfg)
+        self.assertNotIn("allowedOrigins", cfg["gateway"]["controlUi"])
+
+    def test_the_dashboard_device_is_approved_as_the_platform_s_user(self):
+        auth = self._config()["gateway"]["auth"]
+        self.assertEqual((auth["mode"], auth["trustedProxy"]["userHeader"], auth["trustedProxy"]["deviceAutoApprove"]),
+                         ("trusted-proxy", "x-gw-user", {"enabled": True}))
 
 
 if __name__ == "__main__":

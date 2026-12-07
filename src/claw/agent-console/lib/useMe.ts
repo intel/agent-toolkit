@@ -10,7 +10,7 @@ interface Me {
   isAdmin: boolean;
   // Realm roles, for break-glass; isAdmin (platform-admin) only shows operator links.
   roles: string[];
-  // Agent runtimes this cluster offers: "claw", and "openshell" when OpenShell is installed.
+  // The agent harnesses (spec.runtime) this cluster runs, in an OpenShell sandbox: "openclaw" today.
   runtimes: string[];
 }
 
@@ -26,7 +26,7 @@ export function useMe(): Me | null {
         username: d.username,
         isAdmin: !!d.isAdmin,
         roles: Array.isArray(d.roles) ? d.roles : [],
-        runtimes: Array.isArray(d.runtimes) ? d.runtimes : ["claw"],
+        runtimes: Array.isArray(d.runtimes) ? d.runtimes : ["openclaw"],
       }))
       .catch(() => {});
   }, []);

@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { listGateways, resetModelCache, gatewayConfig, gatewayModelProblem, MIN_CONTEXT_WINDOW, type Gateway } from "../lib/models.js";
-import { validateRuntime, validateOpenShellModel, modelChange } from "../lib/k8s.js";
+import { validateRuntime, validateGatewayModel, modelChange } from "../lib/k8s.js";
 
 const LITELLM = "http://litellm.litellm.svc.cluster.local:4000/v1";
 const AIGW = "http://ai-gateway.envoy-gateway-system.svc.cluster.local/v1";
@@ -64,28 +64,28 @@ test("lists are cached for a minute", async () => {
   assert.equal(calls.length, 4);
 });
 
-test("bad gateway config is ignored; an openshell agent must name a configured gateway", () => {
+test("bad gateway config is ignored; an agent must name a configured gateway", () => {
   assert.deepEqual(gatewayConfig({ MODEL_GATEWAYS: "not json" } as any), []);
   assert.deepEqual(gatewayConfig({ MODEL_GATEWAYS: JSON.stringify([{ name: "x", url: "u", kind: "other" }]) } as any), []);
   const saved = { ...process.env };
-  Object.assign(process.env, { OPENSHELL_ENABLED: "true", MODEL_GATEWAYS: ENV.MODEL_GATEWAYS });
+  Object.assign(process.env, { MODEL_GATEWAYS: ENV.MODEL_GATEWAYS });
   try {
-    assert.equal(validateRuntime("openshell", "oss", "vkumar4", { provider: "ai-gateway", id: "qwen3-coder-30b" }), "openshell");
-    assert.throws(() => validateRuntime("openshell", "oss", "vkumar4", { provider: "openai", id: "gpt" }),
+    assert.equal(validateRuntime(undefined, "oss", "vkumar4", { provider: "ai-gateway", id: "qwen3-coder-30b" }), "openclaw");
+    assert.throws(() => validateRuntime(undefined, "oss", "vkumar4", { provider: "openai", id: "gpt" }),
       (e: any) => e.status === 400 && /genai-gateway or ai-gateway/.test(e.message));
   } finally {
     process.env = saved;
   }
 });
 
-test("a model change on an openshell agent: a configured gateway, no URL or key", () => {
+test("a model change: a configured gateway, no URL or key", () => {
   const saved = { ...process.env };
   Object.assign(process.env, { MODEL_GATEWAYS: ENV.MODEL_GATEWAYS });
   try {
-    assert.doesNotThrow(() => validateOpenShellModel({ provider: "ai-gateway", id: "qwen3-4b", contextWindow: 262144 }));
-    assert.throws(() => validateOpenShellModel({ provider: "openai", id: "gpt" }), (e: any) => e.status === 400);
-    assert.throws(() => validateOpenShellModel({ provider: "genai-gateway", id: "x", baseUrl: "http://x/v1" }), (e: any) => e.status === 400);
-    assert.throws(() => validateOpenShellModel({ provider: "genai-gateway", id: "x" }, "sk-own"), (e: any) => e.status === 400);
+    assert.doesNotThrow(() => validateGatewayModel({ provider: "ai-gateway", id: "qwen3-4b", contextWindow: 262144 }));
+    assert.throws(() => validateGatewayModel({ provider: "openai", id: "gpt" }), (e: any) => e.status === 400);
+    assert.throws(() => validateGatewayModel({ provider: "genai-gateway", id: "x", baseUrl: "http://x/v1" }), (e: any) => e.status === 400);
+    assert.throws(() => validateGatewayModel({ provider: "genai-gateway", id: "x" }, "sk-own"), (e: any) => e.status === 400);
   } finally {
     process.env = saved;
   }
@@ -120,7 +120,7 @@ const GWS: Gateway[] = [
   { name: "ai-gateway", label: "AI Gateway (Envoy)", models: [], error: "HTTP 503" },
 ];
 
-test("an openshell agent's model must be served, big enough, and its size within what is served", () => {
+test("an agent's model must be served, big enough, and its size within what is served", () => {
   const saved = { ...process.env };
   try {
     process.env.MODEL_GATEWAYS = ENV.MODEL_GATEWAYS;

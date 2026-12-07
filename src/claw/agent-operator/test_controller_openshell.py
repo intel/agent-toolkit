@@ -1,6 +1,6 @@
 # Copyright (C) 2025-2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""The openshell runtime in the controller: admission, and the route to the sandbox."""
+"""The runtime in the controller: admission, removed and renamed runtimes, and the route to the sandbox."""
 import datetime
 import types
 import unittest
@@ -12,8 +12,16 @@ C.GW_HOSTNAME, C.KEYCLOAK_ISSUER = "agents.example.com", "https://keycloak.examp
 
 
 class _Adapter:
+    harnesses = {"openclaw": object()}
+
     def create(self, ctx):
         raise AssertionError("reconcile continued past a guard")
+
+
+def use_adapter(case, adapter):
+    saved = C.ADAPTER
+    case.addCleanup(setattr, C, "ADAPTER", saved)
+    C.ADAPTER = adapter
 
 
 class _Grants:
@@ -23,10 +31,7 @@ class _Grants:
 
 class RuntimeAdmissionTest(unittest.TestCase):
     def setUp(self):
-        saved = dict(C.ADAPTERS)
-        self.addCleanup(lambda: (C.ADAPTERS.clear(), C.ADAPTERS.update(saved)))
-        C.ADAPTERS.clear()
-        C.ADAPTERS.update(claw=_Adapter(), openshell=_Adapter())
+        use_adapter(self, _Adapter())
         saved_providers = C.OPENSHELL_MODEL_PROVIDERS
         self.addCleanup(lambda: setattr(C, "OPENSHELL_MODEL_PROVIDERS", saved_providers))
         C.OPENSHELL_MODEL_PROVIDERS = ["genai-gateway", "ai-gateway"]  # a cluster with LiteLLM
@@ -36,34 +41,40 @@ class RuntimeAdmissionTest(unittest.TestCase):
         C._reconcile(spec(username, **extra), patch, name, f"user-{username}", logger, resuming=False)
         return patch.status
 
-    def test_a_runtime_that_is_not_enabled_fails(self):
-        C.ADAPTERS.pop("openshell")
-        status = self._reconcile("oss", "vkumar4", runtime="openshell")
+    def test_a_harness_this_cluster_lacks_fails(self):
+        status = self._reconcile("oss", "vkumar4", runtime="hermes")
         self.assertEqual(status["phase"], "Failed")
-        self.assertIn("runtime 'openshell' is not enabled", status["suspendReason"])
+        self.assertIn("runtime 'hermes' is not available", status["suspendReason"])
+
+    def test_a_claw_agent_is_refused_and_told_to_recreate(self):
+        status = self._reconcile("oss", "vkumar4", runtime="claw")
+        self.assertEqual(status["phase"], "Failed")
+        self.assertIn("claw runtime was removed", status["suspendReason"])
+
+    def test_openclaw_is_the_default_and_openshell_its_old_name(self):
+        self.assertEqual([C._runtime(s) for s in ({}, {"runtime": "openshell"}, {"runtime": "openclaw"})],
+                         ["openclaw"] * 3)
+        self.assertIsNone(C._runtime_error("oss", spec("vkumar4"), "agent-vkumar4-oss"))
 
     def test_a_long_namespace_fails_and_says_how_long_the_name_may_be(self):
-        status = self._reconcile("oss-solo", "vkumar4", runtime="openshell")
+        status = self._reconcile("oss-solo", "vkumar4")
         self.assertEqual(status["phase"], "Failed")
         self.assertIn("'agent-vkumar4-oss-solo' is 22", status["suspendReason"])
         self.assertIn("at most 5 characters", status["suspendReason"])  # 19 - len("agent-vkumar4-")
 
     def test_a_username_with_no_room_says_so(self):
-        status = self._reconcile("a", "averyverylonguser", runtime="openshell")
+        status = self._reconcile("a", "averyverylonguser")
         self.assertIn("leaves no room", status["suspendReason"])
 
-    def test_the_same_long_name_is_fine_for_claw(self):
-        self.assertIsNone(C._runtime_error("oss-solo", spec("vkumar4"), "agent-vkumar4-oss-solo"))
-
     def test_an_unknown_model_provider_fails_for_openshell(self):
-        status = self._reconcile("oss", "vkumar4", runtime="openshell", model={"provider": "openai", "id": "gpt"})
+        status = self._reconcile("oss", "vkumar4", model={"provider": "openai", "id": "gpt"})
         self.assertIn("model provider", status["suspendReason"])
-        self.assertIsNone(C._runtime_error("oss", spec("vkumar4", runtime="openshell", model={"provider": "genai-gateway"}),
+        self.assertIsNone(C._runtime_error("oss", spec("vkumar4", model={"provider": "genai-gateway"}),
                                            "agent-vkumar4-oss"))
 
     def test_without_litellm_a_genai_gateway_agent_is_told_what_to_change(self):
         C.OPENSHELL_MODEL_PROVIDERS = ["ai-gateway"]
-        status = self._reconcile("oss", "vkumar4", runtime="openshell", model={"provider": "genai-gateway", "id": "x"})
+        status = self._reconcile("oss", "vkumar4", model={"provider": "genai-gateway", "id": "x"})
         self.assertEqual(status["phase"], "Failed")
         self.assertIn("needs LiteLLM", status["suspendReason"])
         self.assertIn("set the agent's model provider to ai-gateway", status["suspendReason"])
@@ -76,14 +87,14 @@ class RuntimeAdmissionTest(unittest.TestCase):
         self.assertEqual(C.openshell_model_providers({"OPENSHELL_AI_GATEWAY_URL": "http://aigw/v1"}), ["ai-gateway"])
 
     def test_a_custom_model_endpoint_fails_for_openshell(self):
-        status = self._reconcile("oss", "vkumar4", runtime="openshell", model={"baseUrl": "http://x.example/v1"})
+        status = self._reconcile("oss", "vkumar4", model={"baseUrl": "http://x.example/v1"})
         self.assertIn("not supported", status["suspendReason"])
 
 
 class OpenShellRouteTest(unittest.TestCase):
     def setUp(self):
         C.kubernetes.client = types.SimpleNamespace(CustomObjectsApi=lambda: _Grants(), ApiException=ApiException)
-        self.route, self.policy, _, _ = C._gw_objects("oss", spec("vkumar4", runtime="openshell"))
+        self.route, self.policy, _ = C._gw_objects("oss", spec("vkumar4"))
 
     def test_both_rules_go_to_the_openshell_gateway_with_the_sandbox_host(self):
         host = "agent-vkumar4-oss--oss--openclaw.openshell.localhost"
@@ -143,7 +154,7 @@ class StoppedSandboxTest(unittest.TestCase):
     def _run(self, sandbox, status=None, spec_extra=None, ready=False, at=T0):
         patch, logger = Patch(), Logger()
         status = {"phase": "Running", **(status or {})}
-        C._restart_stopped(sandbox, ready, spec("vkumar4", runtime="openshell", **(spec_extra or {})),
+        C._restart_stopped(sandbox, ready, spec("vkumar4", **(spec_extra or {})),
                            status, "oss", patch, logger, now=at)
         return patch.status, logger
 
@@ -212,13 +223,11 @@ class WorkspaceChangeTest(unittest.TestCase):
     """The agents keep editing the team files; a spec edit must not put the seed back."""
 
     def setUp(self):
-        saved = dict(C.ADAPTERS)
-        self.addCleanup(lambda: (C.ADAPTERS.clear(), C.ADAPTERS.update(saved)))
         self.adapter = _Seeder()
-        C.ADAPTERS.update(claw=self.adapter, openshell=self.adapter)
-        grant = C._grant_agent_ns_exec
-        self.addCleanup(lambda: setattr(C, "_grant_agent_ns_exec", grant))
-        C._grant_agent_ns_exec = lambda ns, logger: None
+        use_adapter(self, self.adapter)
+        grant = C._grant_agent_ns_access
+        self.addCleanup(setattr, C, "_grant_agent_ns_access", grant)
+        C._grant_agent_ns_access = lambda ns, logger: None
 
     def _change(self, old, new, **extra):
         C.on_workspace_change(reason="update", old=old, new=new, spec=spec("vkumar4", workspace=new, **extra),

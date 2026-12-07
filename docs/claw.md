@@ -3,8 +3,8 @@
 # Claw: persistent OpenClaw agents
 
 Claw runs [OpenClaw](https://github.com/openclaw/openclaw) agents as long-lived Kubernetes
-workloads on the Agent Toolkit, answered by the models the inference layer serves. It is
-off by default (`claw_enabled: false`).
+workloads on the Agent Toolkit, each in its own [NVIDIA OpenShell](openshell.md) sandbox,
+answered by the models the inference layer serves. It is off by default (`claw_enabled: false`).
 
 This is the reference for platform operators: what claw installs, how to enable and
 configure it, and its security model. To check an install step by step, with the expected
@@ -12,9 +12,8 @@ output, follow [claw-e2e.md](claw-e2e.md).
 
 **Contents:** [Components](#components) · [Enable](#enable) · [Create an agent](#create-an-agent) ·
 [Memory](#memory) · [Tools](#tools) · [Sandbox, GitHub and web access](#sandbox-github-and-web-access) ·
-[OpenShell runtime](#openshell-runtime) ·
+[How an agent runs](#how-an-agent-runs) ·
 [Console and dashboards](#console-and-dashboards) · [REST API](#rest-api) ·
-[Run an OpenClaw instance directly](#run-an-openclaw-instance-directly) ·
 [Configuration](#configuration) · [Security](#security) · [Validate and remove](#validate-and-remove) ·
 [Troubleshooting](#troubleshooting) · [Limitations](#limitations)
 
@@ -24,8 +23,8 @@ output, follow [claw-e2e.md](claw-e2e.md).
 
 | Component | What it installs | Namespace |
 |---|---|---|
-| `openclaw_operator` | The upstream [OpenClaw operator](https://github.com/paperclipinc/openclaw-operator) `0.38.3`: CRDs `OpenClawInstance`, `OpenClawClusterDefaults`, `OpenClawSelfConfig`, and its controller | `openclaw-operator-system` |
-| `agent_operator` | The `Agent` and `Tool` CRDs (`intel-stack.io/v1alpha1`) and the agent operator, which turns each `Agent` into an isolated OpenClaw agent | `agent-operator-system` |
+| `openshell` | [NVIDIA OpenShell](openshell.md) on Agent Sandbox: the gateway that runs every agent's sandbox | `openshell-system` |
+| `agent_operator` | The `Agent` and `Tool` CRDs (`intel-stack.io/v1alpha1`) and the agent operator, which turns each `Agent` into an OpenClaw agent in an OpenShell sandbox | `agent-operator-system` |
 | `mcp_servers` | The MCP servers agents call, each registered as a `Tool`: `memory` (long-term memory on pgvector), `sandbox` (code execution on agent-sandbox, when installed) and `github` | `agent-operator-system` |
 | `agent_backend` | The REST API at `https://agents.<base_domain_name>/api`, the `AgentGrant` resource for sharing, realm roles and scopes, the sign-in for browsers, and an API client for scripts | `agent-operator-system` |
 | `agent_console` | The browser console at `https://agents.<base_domain_name>/` | `agent-operator-system` |
@@ -37,9 +36,10 @@ For every `Agent`, the agent operator creates:
 - a default-deny NetworkPolicy, a ResourceQuota and a LimitRange;
 - a Keycloak client `agent-<username>-<name>` in the agent realm, and an identity proxy that
   holds its secret and calls the agent's tools with a token;
-- a web-fetch proxy that lets `web_fetch` reach only the domains in `spec.webFetchAllowlist`;
 - a pgvector schema `agent_<username>_<name>` for the agent's memory;
-- an `OpenClawInstance`, which the OpenClaw operator runs as a pod with a persistent volume;
+- an OpenShell sandbox in the agent namespace running the agent's harness, OpenClaw, under a
+  policy that lets it reach only its identity proxy, its model gateway, the domains in
+  `spec.webFetchAllowlist` and PyPI ([How an agent runs](#how-an-agent-runs));
 - a route to the agent's dashboard and chat at `https://agents.<base_domain_name>/gw/<owner ns>/<name>/`;
 - the workspace files listed in `spec.workspace`.
 
@@ -55,6 +55,8 @@ Claw needs:
 - the inference layer and a default model (`llm_services_autodeploy_models`); with claw on,
   the embedding model `bge-base-en` is deployed with it;
 - Keycloak (`auth_provider: keycloak`, the default) and pgvector (the default);
+- Agent Sandbox (`agent_sandbox_enabled`, the default) and OpenShell (`openshell_enabled`, which
+  `claw_enabled` turns on), which run the agents;
 - the cluster image registry (`kubernetes_registry_enabled: true`, set before the cluster is
   installed; the toolkit's default).
 
@@ -71,8 +73,8 @@ claw_enabled: true
 ./es_auto_installer.sh install agent_console --env <env>
 ```
 
-The first also installs `openclaw_operator` and `agent_operator`; the second also installs
-`agent_backend`. A full layer install (`install agent-toolkit`) includes all six. Users sign in
+The first also installs `openshell` and `agent_operator`; the second also installs
+`agent_backend`. A full layer install (`install agent-toolkit`) includes them all. Users sign in
 with accounts of the `agent-toolkit` realm, which get the `agent-viewer` and `agent-editor`
 roles by default. On a cluster installed before
 claw was turned on, deploy the embedding model with `./model-manager deploy bge-base-en`.
@@ -111,14 +113,14 @@ automatically. The chat walkthrough is in [claw-e2e.md](claw-e2e.md#create-an-ag
 | Field | Meaning |
 |---|---|
 | `owner.principal`, `owner.username` | Required. The username (`[a-z0-9]{1,39}`) keys every derived name |
-| `runtime` | `claw` (default) or `openshell` ([OpenShell runtime](#openshell-runtime)); cannot be changed later |
+| `runtime` | The harness the agent's sandbox runs: `openclaw` (default, the only one today); cannot be changed later. Agents made before keep `openshell` (the same as `openclaw`) or `claw` (removed: see [Upgrading from the claw runtime](#upgrading-from-the-claw-runtime)) |
 | `desiredState` | `Running` (default) or `Suspended` |
 | `skills` | OpenClaw capabilities, for example `shell`, `read_file`, `list_files`, and the [tools](#tools) to wire |
 | `workspace` | Files seeded into the agent's workspace, keyed by relative path |
-| `model` | Per-agent model override (`provider`, `id`, `name`, `baseUrl`, `contextWindow`); see [Context size](#context-size) |
-| `modelSecretRef` | Secret in the agent namespace with key `apiKey`, for an overridden model |
+| `model` | Per-agent model: a gateway (`provider`) and one of its models (`id`, `name`, `contextWindow`); see [Context size](#context-size). `baseUrl` is not supported |
+| `modelSecretRef` | Not supported: the model gateway holds the key |
 | `githubTokenSecretRef` | Secret in the agent namespace with key `token`: the agent's own GitHub PAT |
-| `webFetchAllowlist` | Domains `web_fetch` may reach, subdomains included; `*` allows any public site; empty (default) allows none |
+| `webFetchAllowlist` | Domains the agent may reach on ports 80 and 443, subdomains included; `*` is not granted; empty (default) allows none |
 | `toolsDeny` | Tool names or globs the agent may not call |
 
 ---
@@ -140,8 +142,8 @@ OpenClaw's built-in memory search uses the same embedding model. Both reach it a
 `claw_embedding_base_url`: by default, the embedding model's own KServe URL through the AI
 Gateway (`…/llm-inference/bge-base-en/v1`). The AI Gateway's shared `/v1` serves only models
 that have an AI Gateway route, and an embedding model deployed for LiteLLM has none, so there
-`memory_write` would fail with `404`. `openshell` agents with LiteLLM embed through LiteLLM
-instead, with their own key.
+`memory_write` would fail with `404`. Where LiteLLM runs, OpenClaw embeds through it instead,
+with the agent's own key.
 
 ---
 
@@ -165,13 +167,10 @@ Creating, changing or deleting a `Tool` re-wires running agents within seconds. 
 
 ## Sandbox, GitHub and web access
 
-**Sandbox** (skill `sandbox`, or `shell`, which aliases it): `execute_python`, `execute_shell`,
-`install_package` and `reset_sandbox` run in the agent's own agent-sandbox pod, never shared
-with another agent. A sandbox is created on first use from the `claw-agent-pool` pool, renewed
-while in use, ended after 30 idle minutes, and deleted when the agent is suspended or deleted.
-Sandboxes reach DNS and public HTTP(S), or the platform's corporate proxy, so `pip install`
-works; they cannot reach cluster services. The `sandbox` server is installed only when the
-`agent_sandbox` component is.
+**Code.** OpenClaw's `exec` is always on and runs inside the agent's own OpenShell sandbox, so
+OpenClaw agents are not wired to the `sandbox` MCP server. That server (`execute_python`,
+`execute_shell`, `install_package`, `reset_sandbox`, in an agent-sandbox pod of the
+`claw-agent-pool` pool per agent) is still installed, for harnesses without their own exec.
 
 **GitHub** (skill `github`): issues, branches, commits and pull requests. Pull requests always
 open as drafts; only `mark_pr_ready` makes one ready for review. Calls use the agent's own PAT
@@ -182,19 +181,17 @@ kubectl -n agent-operator-system create secret generic mcp-github-token --from-l
 kubectl -n agent-operator-system rollout restart deploy/mcp-github-server
 ```
 
-**Web.** OpenClaw's `web_fetch` goes through the agent's web-fetch proxy, which allows only
-`spec.webFetchAllowlist` and refuses names that resolve to private or cluster addresses. The
-proxy reaches the internet through the platform proxy (`http_proxy`, `https_proxy`) when one
-is set. An allowlist edit takes effect within a minute, without a restart.
+**Web.** The agent's sandbox policy allows each domain in `spec.webFetchAllowlist`, and its
+subdomains, on ports 80 and 443; every other host is refused. An allowlist edit applies to the
+running sandbox, without a restart.
 
 ---
 
-## OpenShell runtime
+## How an agent runs
 
-An `Agent` with `runtime: openshell` runs the same OpenClaw agent inside an
-[NVIDIA OpenShell](openshell.md) sandbox instead of an `OpenClawInstance`. Its memory,
-tools, identity proxy, Keycloak client, console and `/gw/` route are the same; what changes
-is how the agent process is confined:
+Every agent runs in an [NVIDIA OpenShell](openshell.md) sandbox in its agent namespace. The
+sandbox runs the agent's harness, the program named by `spec.runtime`: OpenClaw today. The
+agent process is confined like this:
 
 - **Every connection is checked.** The agent runs in a workload pod that can reach only its
   supervisor pod, and the supervisor allows only the agent's identity-proxy ports, the
@@ -213,29 +210,17 @@ is how the agent process is confined:
   - Only agents whose provider is `ai-gateway` may reach the AI Gateway. Their chats bypass
     LiteLLM and are not counted there.
 - **Code runs in the agent's own pod.** OpenClaw's `exec` is always on and runs inside the
-  sandbox, so the `sandbox` MCP is not used; the agent installs packages into a venv under
-  `/sandbox`.
+  sandbox; the agent installs packages into a venv under `/sandbox`.
 - **The agent namespace is the sandbox's namespace** (an OpenShell workspace). Its quota,
   LimitRange and Pod Security level apply to the sandbox pods too. In the ambient mesh, the
   sandbox stays meshed but opts out of DNS capture, and may use the mesh tunnel between its
   two pods (see [Network isolation](openshell.md#network-isolation)).
 
-Enable it with OpenShell (which needs Agent Sandbox) and claw:
+The console offers the longest name your username allows. The API refuses a name that is too
+long, or a model base URL or key, before the agent is created. What follows from running in
+OpenShell:
 
-```yaml
-# env/<env>/config.agent-toolkit.yaml
-claw_enabled: true
-agent_sandbox_enabled: true
-openshell_enabled: true
-```
-
-Then pick **openshell** as the runtime when creating an agent in the console (shown only when
-the cluster offers it, with the longest name your username allows), send `"runtime": "openshell"`
-to `POST /api/agents`, or create an `Agent` with `runtime: openshell`. The API refuses a
-name that is too long, or a model base URL or key, before the agent is created. Differences
-from `claw`:
-
-| | `openshell` |
+| | |
 |---|---|
 | Agent namespace | At most 19 characters (`agent-<username>-<name>`), an OpenShell limit; a longer one makes the agent `Failed` with the longest name allowed |
 | Model | A gateway and one of its models (`spec.model.provider`, `spec.model.id`; the console lists both live): `genai-gateway` (LiteLLM: budgets and the content-safety guardrail, key injected by the supervisor) or `ai-gateway` (Envoy AI Gateway, no key; `claw_openshell_ai_gateway_enabled`, on by default). A model registered in LiteLLM appears in the list without a restart. `spec.model.baseUrl` and `spec.modelSecretRef` are not supported |
@@ -277,7 +262,7 @@ GenAI Gateway provider is attached to its sandbox. That restarts the sandbox onc
 workspace stays. Its memory embeddings then go through LiteLLM, and its chat stays on the gateway
 its spec names.
 
-Users reach an `openshell` agent at the same `/gw/<owner ns>/<name>/` path. The route goes to
+Users reach an agent at `/gw/<owner ns>/<name>/`. The route goes to
 the OpenShell gateway, which relays to the agent's sandbox; OpenClaw listens on loopback only
 and trusts the user name only from that relay. OpenClaw's own loopback clients, such as a
 subagent handing its result back to the agent that spawned it, send no user name; they use a
@@ -297,7 +282,7 @@ then fail at the model instead of being compacted. The operator gives OpenClaw:
 
 1. the agent's `spec.model.contextWindow` (the console sends the size the gateway lists), else
 2. `claw_model_context_window` for the cluster's own model, else
-3. for `openshell` agents, the size the model serves, else
+3. the size the model serves, else
 4. `32768`.
 
 The served size is the model server's own `max_model_len`:
@@ -311,7 +296,7 @@ condition shows the size, and is `False` (reason `SizeAdjusted`) when the size w
 capped, or is under `32768`. That is a warning: the agent still runs.
 
 OpenClaw's own system prompt is about 19,500 tokens a turn, so an agent needs at least `32768`.
-For `openshell` agents, the API refuses a model the gateway does not serve, a model serving
+The API refuses a model the gateway does not serve, a model serving
 less than that, and a `contextWindow` under `32768` or over what the model serves. The console
 shows such models greyed out, and marks models whose size the gateway does not report.
 Changing an agent's model without a size drops the old model's size.
@@ -355,7 +340,7 @@ curl -s https://agents.<base_domain_name>/api/agents -H "Authorization: Bearer $
 | Method and path | Needs | Does |
 |---|---|---|
 | `GET /api/agents` | viewer, `agent:read` | Agents you own and agents shared with you |
-| `POST /api/agents` | editor, `agent:write` | Create an agent owned by you; `202` with the `href` to poll. `"runtime": "openshell"` picks the [OpenShell runtime](#openshell-runtime) where the cluster offers it (`GET /api/me` lists `runtimes`) |
+| `POST /api/agents` | editor, `agent:write` | Create an agent owned by you; `202` with the `href` to poll. `"runtime"` may be omitted or `"openclaw"` (`GET /api/me` lists `runtimes`) |
 | `GET` / `PATCH` / `DELETE /api/agents/<ns>/<name>` | `view` / owner / `delete` | Read, edit (skills, tools, workspace, model, keys, allowlist) or delete |
 | `POST /api/agents/<ns>/<name>/suspend`, `/resume` | `suspend-resume` | Change the desired state |
 | `GET /api/agents/<ns>/<name>/provisioning` | `view` | The operator's provisioning steps |
@@ -381,24 +366,11 @@ with `spec.allowedRoles`.
 
 ---
 
-## Run an OpenClaw instance directly
-
-Without the agent operator, an `OpenClawInstance` can be applied by hand:
-[`examples/openclaw-instance.yaml`](examples/openclaw-instance.yaml) runs one in namespace
-`claw-demo`. It shows the settings the platform requires: the ambient-mesh label, egress on
-port `15008` to the inference gateway, and the model's context window. It also shows,
-commented out, how to place the instance on particular nodes by node label
-(`availability.nodeSelector`, `affinity`, `tolerations`); agents created through the operator
-have no such setting yet. The walkthrough is in
-[claw-e2e.md](claw-e2e.md#run-an-openclaw-instance).
-
----
-
 ## Configuration
 
 Set these in `env/<env>/config.agent-toolkit.yaml`. Every other value has a working default
-in the role defaults ([`openclaw_operator`](../roles/openclaw_operator/defaults/main.yaml),
-[`agent_operator`](../roles/agent_operator/defaults/main.yaml)).
+in the role defaults ([`agent_operator`](../roles/agent_operator/defaults/main.yaml),
+[`openshell`](../roles/openshell/defaults/main.yaml)).
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -407,11 +379,10 @@ in the role defaults ([`openclaw_operator`](../roles/openclaw_operator/defaults/
 | `claw_model_context_window` | `32768` | Tokens OpenClaw plans a conversation for with `claw_model_id`: at least `32768` and at most what the model serves, both checked by the install; `0` for the served size (see [Context size](#context-size)) |
 | `claw_embedding_model`, `claw_embedding_dim` | `bge-base-en`, `768` | Embedding model for memory and its vector size |
 | `claw_embedding_base_url` | The embedding model's own URL (`claw_model_server_url`) | Where memory embeddings are made, by OpenClaw and the memory server |
-| `claw_web_fetch_proxy_enabled` | `true` | Per-agent web-fetch proxy; `false` leaves `web_fetch` without internet access |
-| `openshell_enabled` | `false` | Also enables the [`openshell` runtime](#openshell-runtime), with the OpenShell component |
-| `claw_openshell_agent_keys` | `true` | A LiteLLM key per `openshell` agent, owned by its user (usage per agent and user); `false` shares one key |
+| `openshell_enabled` | `claw_enabled` | OpenShell, which runs every agent; claw refuses to install without it |
+| `claw_openshell_agent_keys` | `true` | A LiteLLM key per agent, owned by its user (usage per agent and user); `false` shares one key |
 | `claw_openshell_agent_tpm_limit`, `claw_openshell_agent_rpm_limit`, `claw_openshell_user_tpm_limit`, `claw_openshell_user_rpm_limit` | `0` | LiteLLM tokens and requests per minute, per agent key and per user; `0` = no limit. Dollar budgets need model prices set in LiteLLM |
-| `claw_openshell_ai_gateway_enabled` | `true` | Offer `openshell` agents the Envoy AI Gateway as well as the GenAI Gateway (LiteLLM). The AI Gateway skips LiteLLM's budgets and guardrail |
+| `claw_openshell_ai_gateway_enabled` | `true` | Offer agents the Envoy AI Gateway as well as the GenAI Gateway (LiteLLM). The AI Gateway skips LiteLLM's budgets and guardrail |
 | `mcp_servers_github_token_secret` | `mcp-github-token` | Secret (key `token`) with the shared GitHub token |
 | `claw_console_hostname` | `agents.<base_domain_name>` | Host of the console, the REST API and the agent dashboards |
 | `claw_console_enabled` | `true` | Browser sign-in and per-agent dashboard routes; `false` leaves only the API |
@@ -420,8 +391,6 @@ in the role defaults ([`openclaw_operator`](../roles/openclaw_operator/defaults/
 | `agent_backend_audit_retention_months` | `12` | Months of audit events kept; set it to your policy |
 | `claw_auto_suspend_idle_minutes` | `240` | Idle time before an agent is suspended; `0` disables |
 | `claw_max_agents_per_owner` | `0` | Cap on agents per owner; `0` disables |
-| `openclaw_operator_version`, `openclaw_operator_digest`, `openclaw_operator_image_digest` | `0.38.3` and its digests | OpenClaw operator release; change all three together |
-| `openclaw_operator_cosign_required` | `false` | `true` makes the operator signature check mandatory |
 
 ---
 
@@ -453,20 +422,20 @@ in the role defaults ([`openclaw_operator`](../roles/openclaw_operator/defaults/
   client, encrypted session cookies). Each agent's route admits only its owner and `converse`
   grantees whose token carries `agent:converse` and the `agent-viewer` role or higher. The agent gateway runs in trusted-proxy mode:
   it takes the user from `x-gw-user`, which the platform gateway sets from the verified token.
-  Its relay only accepts traffic the NetworkPolicy admits: the platform gateway and the agent's
-  own namespace.
-- **Egress.** An agent pod reaches the internet only through its web-fetch proxy, which
-  enforces the allowlist. Sandboxes are separate pods that cannot reach cluster services. The
-  GitHub server never returns or logs a token, and opens pull requests only as drafts.
+  It listens on loopback in its sandbox; only the OpenShell gateway relays to it, and only the
+  platform gateway may call that relay.
+- **Egress.** Every connection the agent opens is checked by its sandbox's supervisor against
+  the agent's policy: its identity proxy, its model gateway, its allowlist and PyPI. The model
+  key stays with the supervisor. The GitHub server never returns or logs a token, and opens
+  pull requests only as drafts.
 - **Credentials.** Model keys and GitHub tokens are referenced by Secret name; they are never
-  written into the `Agent` or the `OpenClawInstance`. The cluster's default model key is never
-  sent to an endpoint an agent chose itself.
-- **Least privilege.** The operator cannot list Secrets and holds no cluster-wide exec: it
-  binds exec in each agent namespace, only for seeding workspace files. Workspace paths are
-  validated at admission and passed to the container as arguments, never as shell text.
-- **Supply chain.** The OpenClaw operator chart and images are pinned by digest and their
-  signatures are verified when `cosign` is installed. The agent operator image is built from
-  this repository with its tests as a build gate, and deployed by digest.
+  written into the `Agent` or the sandbox. The cluster's default model key is never sent to an
+  endpoint an agent chose itself.
+- **Least privilege.** The operator cannot list Secrets and holds no exec: workspace files are
+  written through the OpenShell gateway. Workspace paths are validated at admission and passed
+  as arguments, never as shell text.
+- **Supply chain.** The agent operator and OpenClaw sandbox images are built from this
+  repository, the operator's with its tests as a build gate, and deployed by digest.
 
 ---
 
@@ -481,7 +450,6 @@ in the role defaults ([`openclaw_operator`](../roles/openclaw_operator/defaults/
 ./es_auto_installer.sh teardown agent_backend --only --env <env> --force
 ./es_auto_installer.sh teardown mcp_servers --only --env <env> --force
 ./es_auto_installer.sh teardown agent_operator --only --env <env> --force
-./es_auto_installer.sh teardown openclaw_operator --only --env <env> --force
 ```
 
 `validate` is read-only. `teardown agent_console` removes the console. `teardown agent_backend`
@@ -490,8 +458,28 @@ grants stay. `teardown mcp_servers` removes the servers and their `Tool`s, which
 unwires them from every agent, and the sandbox template and pool. `teardown agent_operator` deletes every `Agent` first, while the
 operator can still clean each one up (namespace, Keycloak client, Secrets, memory schema), then the operator,
 the CRDs, its Keycloak service account and the image registry configuration on the nodes.
-`teardown openclaw_operator` removes the OpenClaw operator and any remaining instances. Both
-succeed when nothing is installed.
+Each succeeds when nothing is installed. OpenShell is removed with `teardown openshell`
+([openshell.md](openshell.md)).
+
+### Upgrading from the claw runtime
+
+Earlier releases also ran agents as an `OpenClawInstance` of the upstream OpenClaw operator
+(`runtime: claw`, then the default). That runtime is gone:
+
+- An existing `claw` agent is marked `Failed` (`the claw runtime was removed`) and is not run.
+  Delete it and create it again; its workspace, chat history and memory are not carried over.
+- Deleting one still cleans up: the operator strips its `OpenClawInstance`'s finalizer, so the
+  namespace goes even when no OpenClaw operator is left.
+- `openshell` agents keep running, as `openclaw`.
+
+The install no longer touches the OpenClaw operator. Once no `claw` agent is left, remove it by
+hand:
+
+```bash
+helm -n openclaw-operator-system uninstall openclaw-operator
+kubectl delete crd openclawinstances.openclaw.rocks openclawclusterdefaults.openclaw.rocks openclawselfconfigs.openclaw.rocks
+kubectl delete namespace openclaw-operator-system
+```
 
 ---
 
@@ -507,15 +495,14 @@ succeed when nothing is installed.
 | Agent `Running` with reason `degraded: MemoryReady` | The operator cannot reach pgvector | Check `pgvector` is running; re-run `install agent_operator` |
 | `kubectl get tools` shows `Conflicting` | Another `Tool` already registers the skill | Delete one of them |
 | Agent answers but never calls `memory_read` / `memory_write` | Small models call tools unreliably | Name the tool in the request, or use a larger model |
-| `web_fetch` gets `403 … not in this agent's web_fetch allowlist` | The domain is not allowlisted | Add it to `spec.webFetchAllowlist` |
+| The agent cannot reach a website | The domain is not allowlisted; the sandbox refuses it | Add it to `spec.webFetchAllowlist` |
+| Agent `Failed`: `the claw runtime was removed` | The agent was made with `runtime: claw` by an earlier release | Delete it and create it again ([Upgrading](#upgrading-from-the-claw-runtime)) |
 | GitHub tools answer `no GitHub token` | Neither the agent's PAT nor the shared token is set | Set `githubTokenSecretRef`, or create `mcp-github-token` |
 | Console or dashboard loops back to the sign-in page | The browser blocks the gateway's cookies, or the clock is off | Allow cookies for the agents host; check the nodes' time |
 | Dashboard answers `403 RBAC: access denied` | The user neither owns the agent nor holds a live `converse` grant | Ask the owner for a grant |
 | API answers `401 … not issued for this API` | The token lacks audience `agent-backend` | Use `agent-api`, or add an audience mapper to your client |
 | API answers `403 insufficient_scope` | The token was requested without that `agent:*` scope | Request it in `scope=` |
 | API answers `404` for an agent that exists | You neither own it nor hold a live grant | Ask the owner for a grant |
-| `install_package` hangs | The sandbox cannot reach the package index | Set `http_proxy` / `https_proxy` for the platform and re-run `install mcp_servers` |
-| `openclaw_operator_digest is chart version …` | The OpenClaw operator version changed without its digests | Change the version and both digests together |
 
 More symptoms are listed in [claw-e2e.md](claw-e2e.md#if-it-does-not-work).
 
@@ -528,7 +515,6 @@ More symptoms are listed in [claw-e2e.md](claw-e2e.md#if-it-does-not-work).
 - Break-glass covers the API only; an admin cannot open another user's dashboard.
 - Every turn sends the agent's ~19,500-token system prompt, so the first token of each turn is
   slow on a model that reads long prompts slowly.
-- `openshell` agents: the agent namespace is limited to 19 characters; all of them share the
-  cluster's model key and its budget; `PodReady` turns true a few seconds before OpenClaw
-  answers; and the agent can edit its own `openclaw.json` (as with `claw`), which changes its
-  behaviour but not what its sandbox policy allows.
+- The agent namespace is limited to 19 characters; `PodReady` turns true a few seconds before
+  OpenClaw answers; and the agent can edit its own `openclaw.json`, which changes its behaviour
+  but not what its sandbox policy allows.

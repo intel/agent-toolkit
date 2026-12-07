@@ -71,11 +71,10 @@
     claw_image_name: agent-backend
     claw_image_context: "{{ role_path }}/../../src/claw/agent-backend"
 
-# openshell agents pick a model from the gateways' live lists. LiteLLM lists only with a key, so
+# Agents pick a model from the gateways' live lists. LiteLLM lists only with a key, so
 # the API gets one that may call nothing but the list routes; minted once, inside the LiteLLM pod
 # so its master key never leaves it.
 - name: "agent_backend | Model list key"
-  when: claw_openshell_enabled | bool
   block:
     - name: "agent_backend | Check for the model list key"
       kubernetes.core.k8s_info:
@@ -164,8 +163,7 @@
       route:
         hostname: "{{ claw_console_hostname }}"
       runtimeSecret: "{{ claw_runtime_secret }}"
-      openshellEnabled: "{{ openshell_enabled | default(false) | bool }}"
-      modelGateways: "{{ claw_model_gateways if claw_openshell_enabled | bool else [] }}"
+      modelGateways: "{{ claw_model_gateways }}"
       modelListExclude: "{{ claw_model_list_exclude }}"
       defaultModel: "{{ claw_model_id }}"
       modelServerUrl: "{{ claw_model_server_url }}"

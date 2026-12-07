@@ -124,7 +124,7 @@ function toRow(obj: any): AgentRow {
     owner: spec.owner?.principal ?? "",
     ownerUsername: spec.owner?.username ?? "",
     skills: spec.skills ?? [],
-    runtime: spec.runtime ?? "claw",
+    runtime: spec.runtime ?? DEFAULT_HARNESS,
     desiredState,
     phase: status.phase ?? "Unknown",
     suspendReason: status.suspendReason ?? "",
@@ -209,14 +209,15 @@ const modelSpecOf = (m: ModelFields) =>
     contextWindow: Number.isInteger(m.contextWindow) && m.contextWindow! > 0 ? m.contextWindow : undefined,
   }).filter(([, v]) => v));
 
-/** A model change on an openshell agent: one of the cluster's gateways, no base URL or key. */
-export function validateOpenShellModel(model: ModelFields, apiKey?: string): void {
+/** An agent's model: one of the cluster's gateways, no base URL or key. The sandbox reaches models
+ *  only through the cluster's gateways, which hold any key. */
+export function validateGatewayModel(model: ModelFields, apiKey?: string): void {
   if (model.baseUrl || apiKey) {
-    badRequest("openshell agents use the cluster's model gateway: a model base URL or API key is not supported");
+    badRequest("agents use the cluster's model gateway: a model base URL or API key is not supported");
   }
   const gateways = gatewayConfig().map((g) => g.name);
   if (model.provider && gateways.length && !gateways.includes(model.provider)) {
-    badRequest(`openshell agents use model provider ${gateways.join(" or ")}, not '${model.provider}'`);
+    badRequest(`agents use model provider ${gateways.join(" or ")}, not '${model.provider}'`);
   }
 }
 
@@ -232,7 +233,7 @@ export function modelChange(current: ModelFields | undefined, model: ModelFields
   return { patch, effective: contextWindow ? { ...rest, contextWindow } : rest };
 }
 
-/** An openshell agent's model must be one its gateway serves now, with room for an agent. */
+/** An agent's model must be one its gateway serves now, with room for an agent. */
 export async function checkServedModel(model: ModelFields): Promise<void> {
   const problem = gatewayModelProblem(model, await listGateways(), process.env.DEFAULT_MODEL || "");
   if (problem) badRequest(problem);
@@ -241,10 +242,8 @@ export async function checkServedModel(model: ModelFields): Promise<void> {
 export async function updateAgentModel(namespace: string, name: string, model: ModelFields, apiKey?: string, rv?: string) {
   const current = await getAgent(namespace, name);
   const { patch, effective } = modelChange(current?.spec?.model, model);
-  if (current?.spec?.runtime === "openshell") {
-    validateOpenShellModel(model, apiKey);
-    await checkServedModel(effective);
-  }
+  validateGatewayModel(model, apiKey);
+  await checkServedModel(effective);
   const spec: any = {};
   if (Object.keys(patch).length) spec.model = patch;
   const backendNs = apiKey ? await backendNamespaceOf(namespace, name) : "";
@@ -276,7 +275,7 @@ export interface CreateAgentInput {
   webFetchAllowlist?: string[];
   githubToken?: string;
   model?: ModelFields & { apiKey?: string };
-  runtime?: string;       // "claw" (default) or "openshell", when the cluster enables it
+  runtime?: string;       // the harness, one of HARNESSES; DEFAULT_HARNESS when unset
   requestId?: string;     // joins operator logs to this request and its audit row
 }
 
@@ -290,32 +289,22 @@ const MAX_DERIVED_NAME = 63;
 // OpenShell workspace names (the agent namespace) are at most 19 characters.
 export const OPENSHELL_MAX_NAMESPACE = 19;
 
-/** The runtimes this cluster runs agents on; openshell only with the OpenShell component. */
-export function enabledRuntimes(): string[] {
-  return ["claw", ...((process.env.OPENSHELL_ENABLED || "").trim().toLowerCase() === "true" ? ["openshell"] : [])];
-}
+// The harnesses (spec.runtime) the operator runs in an OpenShell sandbox; a new one is one entry here.
+export const HARNESSES = ["openclaw"];
+export const DEFAULT_HARNESS = HARNESSES[0];
 
-/** The Agent's runtime, refused here with the operator's reasons so the caller sees them at once. */
+/** The Agent's harness, refused here with the operator's reasons so the caller sees them at once. */
 export function validateRuntime(runtime: string | undefined, name: string, ownerUsername: string,
                                 model?: ModelFields & { apiKey?: string }): string {
-  const rt = (runtime || "claw").trim();
-  if (!enabledRuntimes().includes(rt)) badRequest(`runtime '${rt}' is not available on this cluster`);
-  if (rt === "openshell") {
-    const ns = agentNamespace(ownerUsername, name);
-    if (ns.length > OPENSHELL_MAX_NAMESPACE) {
-      const room = OPENSHELL_MAX_NAMESPACE - agentNamespace(ownerUsername, "").length;
-      badRequest(`openshell agents need a namespace of at most ${OPENSHELL_MAX_NAMESPACE} characters: '${ns}' is ` +
-        `${ns.length}; ${room > 0 ? `use an agent name of at most ${room} characters` : "this username leaves no room for an agent name"}`);
-    }
-    // The sandbox reaches models only through the cluster's gateways, which hold any key.
-    if (model?.baseUrl || model?.apiKey) {
-      badRequest("openshell agents use the cluster's model gateway: a model base URL or API key is not supported");
-    }
-    const gateways = gatewayConfig().map((g) => g.name);
-    if (model?.provider && gateways.length && !gateways.includes(model.provider)) {
-      badRequest(`openshell agents use model provider ${gateways.join(" or ")}, not '${model.provider}'`);
-    }
+  const rt = (runtime || DEFAULT_HARNESS).trim();
+  if (!HARNESSES.includes(rt)) badRequest(`runtime '${rt}' is not available on this cluster`);
+  const ns = agentNamespace(ownerUsername, name);
+  if (ns.length > OPENSHELL_MAX_NAMESPACE) {
+    const room = OPENSHELL_MAX_NAMESPACE - agentNamespace(ownerUsername, "").length;
+    badRequest(`agents need a namespace of at most ${OPENSHELL_MAX_NAMESPACE} characters: '${ns}' is ` +
+      `${ns.length}; ${room > 0 ? `use an agent name of at most ${room} characters` : "this username leaves no room for an agent name"}`);
   }
+  validateGatewayModel(model ?? {}, model?.apiKey);
   return rt;
 }
 
@@ -355,7 +344,7 @@ export async function ensureOwnerNamespace(username: string): Promise<string> {
 export async function createAgent(input: CreateAgentInput): Promise<any> {
   const username = validateAgentNaming(input.name, input.ownerUsername);
   const runtime = validateRuntime(input.runtime, input.name, username, input.model);
-  if (runtime === "openshell") await checkServedModel(input.model ?? {});
+  await checkServedModel(input.model ?? {});
   const ns = await ensureOwnerNamespace(username);
   const spec: any = {
     runtime,
@@ -533,5 +522,5 @@ export function provisioningSteps(agent: any): { phase: string; runtime: string;
       : ["Disabled", "Suspended"].includes(c.reason) ? "na" : phase === "Failed" ? "error" : "pending";
     return { key, label, state, detail: c?.message ?? "" };
   });
-  return { phase, runtime: agent?.spec?.runtime ?? "claw", steps: [{ key: "agent", label: "Agent", state: "ok", detail: `${crNs}/${name}` }, ...steps] };
+  return { phase, runtime: agent?.spec?.runtime ?? DEFAULT_HARNESS, steps: [{ key: "agent", label: "Agent", state: "ok", detail: `${crNs}/${name}` }, ...steps] };
 }

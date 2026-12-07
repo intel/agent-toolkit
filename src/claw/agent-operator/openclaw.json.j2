@@ -1,0 +1,84 @@
+[#- Copyright (C) 2025-2026 Intel Corporation #]
+[#- SPDX-License-Identifier: Apache-2.0 #]
+[#- openclaw.json, as YAML. Every interpolated value is rendered with tojson: inert, always-valid YAML. #]
+agents:
+  defaults:
+    timeoutSeconds: [[ cfg.agentTimeoutSeconds | int ]]
+    model:
+      primary: [[ model_ref | tojson ]]
+    # The models this agent may switch to (2026.10: modelPolicy replaces agents.defaults.models).
+    modelPolicy:
+      allow: [[ [model_ref] | tojson ]]
+# Compaction sizes itself from the model's contextWindow and the prompt (2026.10 retired
+# the reserveTokens knobs), so the served size on the model below is what matters.
+[% if cfg.embeddingBaseUrl %]
+memory:
+  search:
+    provider: "openai-compatible"
+    model: [[ cfg.embeddingModel | tojson ]]
+    remote:
+      baseUrl: [[ embedding_base_url | tojson ]]
+      apiKey: [[ embedding_key | tojson ]]
+[% endif %]
+models:
+  providers:
+    [[ model_provider | tojson ]]:
+      api: "openai-completions"
+      baseUrl: [[ model_base_url | tojson ]]
+      # A secret reference the supervisor resolves, or the no-key placeholder.
+      apiKey: [[ model_key | tojson ]]
+      [% if cfg.model.allowPrivateNetwork %]
+      request:
+        allowPrivateNetwork: true
+      [% endif %]
+      models:
+        - id: [[ model_id | tojson ]]
+          name: [[ model_name | tojson ]]
+          [% if context_window %]
+          contextWindow: [[ context_window | int ]]
+          [% endif %]
+tools:
+  [% for key, value in tools.items() %]
+  [[ key | tojson ]]: [[ value | tojson ]]
+  [% endfor %]
+  deny: [[ (["create_goal", "update_goal", "get_goal"] + (tools_deny or [])) | tojson ]]
+  # Every tool in the prompt: 2026.10 hides most behind tool_search/tool_call for local
+  # models, which they call wrongly ("Tool sessions_spawn not found").
+  toolSearch: false
+plugins:
+  allow: [[ plugins | tojson ]]
+mcp:
+  servers: [[ mcp_servers | tojson ]]
+gateway:
+  # The supervisor's relay delivers every request from loopback, after the platform gateway
+  # signed the user in, checked they may use this agent and named them in x-gw-user.
+  trustedProxies: ["127.0.0.1/32"]
+  auth:
+    mode: trusted-proxy
+    trustedProxy:
+      userHeader: x-gw-user
+      allowLoopback: true
+      # The dashboard's browser device is approved as that user, without admin.
+      deviceAutoApprove:
+        enabled: true
+    # For OpenClaw's own loopback clients, which carry no x-gw-user.
+    password: [[ password | tojson ]]
+  controlUi:
+    basePath: [[ ("/gw/" ~ cr_namespace ~ "/" ~ name) | tojson ]]
+    dangerouslyAllowHostHeaderOriginFallback: false
+    [% if cfg.controlUiAllowedOrigins %]
+    allowedOrigins: [[ cfg.controlUiAllowedOrigins | tojson ]]
+    [% endif %]
+  http:
+    endpoints:
+      chatCompletions:
+        enabled: true
+  # Without mode OpenClaw refuses to start. Loopback only: the relay is the way in.
+  mode: local
+  bind: loopback
+  port: [[ port | int ]]
+# /tmp, OpenClaw's default log dir, is wiped on every restart, so the log of a failure was
+# gone after the next update. A fixed name is not pruned daily: cap it (5 archives kept).
+logging:
+  file: [[ log_path | tojson ]]
+  maxFileBytes: [[ 10 * 1024 * 1024 ]]

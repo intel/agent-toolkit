@@ -65,23 +65,15 @@ export default function NewAgentPage() {
   const [workspace, setWorkspace] = useState<Record<string, string>>({});
   // Domains web_fetch may reach; empty means none.
   const [webFetchAllowlist, setWebFetchAllowlist] = useState<string[]>([]);
-  // Per-agent model; blank uses the cluster's default.
-  const [mProvider, setMProvider] = useState("");
-  const [mId, setMId] = useState("");
-  const [mName, setMName] = useState("");
-  const [mBaseUrl, setMBaseUrl] = useState("");
-  const [mApiKey, setMApiKey] = useState("");
   // The agent's own GitHub token, only while the github tool is selected.
   const [ghToken, setGhToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const me = useMe();
-  const [runtime, setRuntime] = useState("claw");
-  const openshell = runtime === "openshell";
-  // The gateway and model an openshell agent uses, from the picker.
+  // The gateway and model the agent uses, from the picker.
   const [osModel, setOsModel] = useState<ModelChoice | undefined>(undefined);
-  // The longest agent name an openshell namespace leaves room for; the API still decides.
-  const maxOpenshellName = me ? OPENSHELL_MAX_NAMESPACE - `agent-${me.username}-`.length : 0;
+  // The longest agent name its namespace leaves room for; the API still decides.
+  const maxName = me ? OPENSHELL_MAX_NAMESPACE - `agent-${me.username}-`.length : 0;
   // Registered Tools the caller may use, selectable as skills.
   const { tools: mcpTools, loading: mcpLoading, error: mcpError } = useRegisteredTools();
 
@@ -112,20 +104,15 @@ export default function NewAgentPage() {
     setBusy(true);
     setError("");
     try {
-      // An openshell agent reaches models only through the cluster's gateways: a gateway and a model it
-      // serves, with the size the gateway reports; no URL or key.
-      const model = openshell
-        ? osModel
-        : mProvider || mId || mName || mBaseUrl || mApiKey
-          ? { provider: mProvider, id: mId, name: mName, baseUrl: mBaseUrl, apiKey: mApiKey }
-          : undefined;
+      // The agent reaches models only through the cluster's gateways: a gateway and a model it
+      // serves, with the size the gateway reports; no URL or key. The API picks the harness.
+      const model = osModel;
       const res = await fetch("/api/agents", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // The API makes the signed-in user the owner.
         body: JSON.stringify({
           name, skills,
-          ...(openshell ? { runtime } : {}),
           ...(skills.includes(GITHUB_SKILL) && ghToken.trim() ? { githubToken: ghToken.trim() } : {}),
           ...(toolsDeny.length ? { toolsDeny } : {}),
           ...(webFetchAllowlist.length ? { webFetchAllowlist } : {}),
@@ -154,27 +141,6 @@ export default function NewAgentPage() {
       <form onSubmit={submit} className="space-y-4">
         <Card>
           <CardContent className="space-y-4 pt-4">
-            {me?.runtimes.includes("openshell") && (
-              <Field
-                label="Runtime"
-                hint={
-                  openshell
-                    ? "OpenClaw in an OpenShell sandbox: every connection the agent opens is checked against its " +
-                      "policy, the model key never enters its pod, and code runs in the sandbox itself. " +
-                      "Uses the cluster's model. Cannot be changed later."
-                    : "OpenClaw as a pod of its own (the default). Cannot be changed later."
-                }
-              >
-                <div className="flex flex-wrap gap-2">
-                  {["claw", "openshell"].map((r) => (
-                    <CheckboxRow key={r} checked={runtime === r} onChange={() => setRuntime(r)}>
-                      {r === "openshell" ? "openshell (sandboxed)" : "claw"}
-                    </CheckboxRow>
-                  ))}
-                </div>
-              </Field>
-            )}
-
             <Field
               label="Name"
               htmlFor="name"
@@ -182,11 +148,11 @@ export default function NewAgentPage() {
                 "Must start with a lowercase letter, then lowercase letters, digits or '-'. " +
                 "A leading digit is rejected because the name becomes the agent's Kubernetes " +
                 "Service name, which may not start with one." +
-                (openshell
-                  ? maxOpenshellName > 0
-                    ? ` For openshell, at most ${maxOpenshellName} characters (its namespace agent-${me?.username}-<name> may have 19).`
-                    : " Your username leaves no room for an openshell agent name."
-                  : "")
+                (!me
+                  ? ""
+                  : maxName > 0
+                    ? ` At most ${maxName} characters (its namespace agent-${me.username}-<name> may have 19).`
+                    : " Your username leaves no room for an agent name.")
               }
             >
               <Input
@@ -197,7 +163,7 @@ export default function NewAgentPage() {
                 onChange={(e) => setName(e.target.value)}
                 // The API's naming rule, checked here first; the API still decides.
                 pattern="[a-z]([-a-z0-9]*[a-z0-9])?"
-                maxLength={openshell && maxOpenshellName > 0 ? maxOpenshellName : undefined}
+                maxLength={maxName > 0 ? maxName : undefined}
                 title="Start with a lowercase letter, then lowercase letters, digits or '-' (e.g. my-agent)"
                 required
               />
@@ -296,55 +262,19 @@ export default function NewAgentPage() {
           </CardContent>
         </Card>
 
-        {openshell && (
-          <Card>
-            <CardHeader>
-              <CardTitle>LLM model</CardTitle>
-              <CardDescription>
-                The sandbox reaches models only through the cluster&apos;s gateways, which hold any key.
-                GenAI Gateway (LiteLLM) applies budgets and the content-safety guardrail; AI Gateway
-                (Envoy) goes to the model directly. The lists show what each gateway serves now.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <GatewayModelPicker onChange={setOsModel} />
-            </CardContent>
-          </Card>
-        )}
-
-        {!openshell && (
         <Card>
           <CardHeader>
-            <CardTitle>LLM model (optional)</CardTitle>
+            <CardTitle>LLM model</CardTitle>
             <CardDescription>
-              Blank uses the cluster default. If set, overrides the model for this agent only. The
-              API key is written to a Kubernetes Secret{" "}
-              <code className="rounded bg-muted px-1 py-0.5">&lt;name&gt;-model-credentials</code> and
-              referenced by the agent — it never appears in the Agent resource.
+              The sandbox reaches models only through the cluster&apos;s gateways, which hold any key.
+              GenAI Gateway (LiteLLM) applies budgets and the content-safety guardrail; AI Gateway
+              (Envoy) goes to the model directly. The lists show what each gateway serves now.
             </CardDescription>
           </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
-              <Input placeholder="provider (e.g. openai, auto_router)" value={mProvider} onChange={(e) => setMProvider(e.target.value)} />
-              <Input placeholder="model id (e.g. smart_router)" value={mId} onChange={(e) => setMId(e.target.value)} />
-            </div>
-            <div className="grid grid-cols-3 gap-3">
-              <Input placeholder="display name (optional)" value={mName} onChange={(e) => setMName(e.target.value)} className="col-span-1" />
-              <Input
-                placeholder="base URL (OpenAI-compatible; blank = default)"
-                value={mBaseUrl}
-                onChange={(e) => setMBaseUrl(e.target.value)}
-                className="col-span-2"
-              />
-            </div>
-            <SecretInput
-              value={mApiKey}
-              onChange={setMApiKey}
-              placeholder="API key / token (stored in a per-agent Secret, never in the CR)"
-            />
+          <CardContent>
+            <GatewayModelPicker onChange={setOsModel} />
           </CardContent>
         </Card>
-        )}
 
         <p className="text-xs text-muted-foreground">
           Owner is set to your signed-in identity automatically. The agent is created in your{" "}

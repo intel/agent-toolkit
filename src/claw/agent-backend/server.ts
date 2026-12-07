@@ -22,7 +22,7 @@ import {
 import {
   listAgentsForUser, listAllAgents, createAgent, deleteAgent, setDesiredState, patchAgentCapabilities,
   updateAgentModel, updateAgentGithubToken, getAgentProvisioning, listGrantsForAgent, createGrant, revokeGrant,
-  listRegisteredTools, resourceVersionOf, enabledRuntimes, type ModelFields,
+  listRegisteredTools, resourceVersionOf, HARNESSES, type ModelFields,
 } from "./lib/k8s.js";
 import { sanitizeWorkspace, normalizeWebFetchAllowlist } from "./lib/workspace.js";
 import { listGateways } from "./lib/models.js";
@@ -172,7 +172,7 @@ app.get("/api/me", handled(async (req, res) => {
   const ctx = requireCtx(req);
   res.json({
     email: ctx.email, username: ctx.username || ctx.subject, isAdmin: ctx.isAdmin, roles: ctx.roles,
-    scopes: stackScopesOf(ctx), authMethod: ctx.authMethod, runtimes: enabledRuntimes(),
+    scopes: stackScopesOf(ctx), authMethod: ctx.authMethod, runtimes: HARNESSES,
   });
 }));
 
@@ -181,7 +181,7 @@ app.get("/api/tools", requireRole(ROLE_VIEWER), requireScope(SCOPE_READ), handle
   res.json({ tools: filterToolsForCaller(requireCtx(req), await listRegisteredTools()) });
 }));
 
-// The model gateways openshell agents may use and their chat models, for the console's pickers.
+// The model gateways agents may use and their chat models, for the console's pickers.
 app.get("/api/models", requireRole(ROLE_VIEWER), requireScope(SCOPE_READ), handled(async (_req, res) => {
   res.json({ defaultModel: process.env.DEFAULT_MODEL || "", gateways: await listGateways() });
 }));

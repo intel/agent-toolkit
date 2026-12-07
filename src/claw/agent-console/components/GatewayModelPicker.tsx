@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 import Field from "@/components/Field";
 
-// GET /api/models: the gateways an openshell agent may use and the chat models each serves, live.
+// GET /api/models: the gateways an agent may use and the chat models each serves, live.
 interface GatewayModel { id: string; contextWindow?: number }
 interface Gateway { name: string; label: string; models: GatewayModel[]; error?: string }
 
@@ -21,7 +21,7 @@ function sizeLabel(m: GatewayModel): string {
   return ` · ${Math.round(m.contextWindow / 1024)}k context${tooSmall(m) ? ", too small for agents" : ""}`;
 }
 
-/** Provider and model dropdowns for an openshell agent. Starts on `initial` when the gateway still
+/** Provider and model dropdowns for an agent. Starts on `initial` when the gateway still
  *  serves it, else on the first gateway with the cluster default model. */
 export default function GatewayModelPicker({ initial, onChange }: {
   initial?: { provider?: string; id?: string };

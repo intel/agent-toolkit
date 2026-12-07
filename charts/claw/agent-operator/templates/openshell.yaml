@@ -1,8 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 {{- with .Values.openshell }}
-{{- if .enabled }}
-# The OpenShell gateway's access in each openshell agent namespace (its workspace): the rules
+# The OpenShell gateway's access in each agent namespace (its workspace): the rules
 # of the openshell-workspace chart's Role. The operator binds it per namespace.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -58,5 +57,4 @@ spec:
     alpnProtocols: ["http/1.1"]
     caCertificateRefs:
       - {group: "", kind: ConfigMap, name: {{ .caConfigMap }}}
-{{- end }}
 {{- end }}

@@ -1,6 +1,6 @@
 # Copyright (C) 2025-2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""Per-agent-namespace grants: exec for the operator and Secrets for the backend, never cluster-wide."""
+"""Per-agent-namespace grants: Secrets for the backend, never cluster-wide; no exec at all."""
 import os
 import types
 import unittest
@@ -29,7 +29,7 @@ class _Rbac:
         self._do("replace_binding", name, ns, obj)
 
 
-class GrantAgentNsExecTest(unittest.TestCase):
+class GrantAgentNsAccessTest(unittest.TestCase):
     def setUp(self):
         self.mod = load_controller()
 
@@ -40,21 +40,15 @@ class GrantAgentNsExecTest(unittest.TestCase):
             V1ObjectMeta=_Obj, V1RoleRef=_Obj, RbacV1Subject=_Obj,
             V1RoleBinding=lambda **kw: _Obj(kind="RoleBinding", **kw))
         log = Logger()
-        self.mod._grant_agent_ns_exec("agent-alice-bot", log)
+        self.mod._grant_agent_ns_access("agent-alice-bot", log)
         return rbac, log
 
-    def test_binds_the_exec_clusterrole_in_the_agent_namespace(self):
+    def test_only_the_backend_gets_secrets_in_the_agent_namespace(self):
         rbac, _ = self._run()
         binding = rbac.calls[0][2]
-        self.assertEqual(binding.role_ref.kind, "ClusterRole")
-        self.assertEqual(binding.role_ref.name, self.mod.AGENT_NS_EXEC_CLUSTER_ROLE)
-        self.assertEqual(binding.metadata.namespace, "agent-alice-bot")
-
-    def test_exec_goes_to_the_operator_and_secrets_to_the_backend_only(self):
-        rbac, _ = self._run()
+        self.assertEqual((binding.role_ref.kind, binding.metadata.namespace), ("ClusterRole", "agent-alice-bot"))
         grants = {c[2].role_ref.name: [(s.name, s.namespace) for s in c[2].subjects] for c in rbac.calls}
         self.assertEqual(grants, {
-            self.mod.AGENT_NS_EXEC_CLUSTER_ROLE: [(self.mod.OPERATOR_SA_NAME, self.mod.OPERATOR_NAMESPACE)],
             self.mod.AGENT_NS_BACKEND_CLUSTER_ROLE: [(self.mod.BACKEND_SA_NAME, self.mod.OPERATOR_NAMESPACE)]})
 
     def test_an_existing_binding_is_replaced_quietly(self):
@@ -65,8 +59,8 @@ class GrantAgentNsExecTest(unittest.TestCase):
     def test_a_refusal_is_an_error_and_does_not_raise(self):
         for fail in ({"create_binding": 403}, {"create_binding": 409, "replace_binding": 403}):
             _, log = self._run(fail=fail)
-            self.assertEqual(len(log.errors), 2)
-            self.assertIn(self.mod.AGENT_NS_EXEC_CLUSTER_ROLE, log.errors[0])
+            self.assertEqual(len(log.errors), 1)
+            self.assertIn(self.mod.AGENT_NS_BACKEND_CLUSTER_ROLE, log.errors[0])
 
 
 @unittest.skipUnless(os.path.isdir(CHART_TEMPLATES), "chart not in this build context")
@@ -85,17 +79,12 @@ class ChartAgreementTest(unittest.TestCase):
         role = self._read("rbac.yaml")
         return role.split(f'resources: ["{resource}"]')[1].split("- apiGroups")[0]
 
-    def test_no_cluster_wide_exec(self):
-        self.assertNotIn("pods/exec", self._read("rbac.yaml"))
-
-    def test_the_exec_clusterrole_has_the_name_the_code_binds(self):
-        exec_role = self._read("clusterrole-agent-ns-exec.yaml")
-        self.assertIn(f"name: {self.mod.AGENT_NS_EXEC_CLUSTER_ROLE}", exec_role)
-        self.assertIn("pods/exec", exec_role)
+    def test_no_exec_anywhere(self):
+        templates = "".join(self._read(f) for f in os.listdir(CHART_TEMPLATES) if f.endswith(".yaml"))
+        self.assertNotIn("pods/exec", templates)
 
     def test_bind_is_narrowed_to_the_per_namespace_clusterroles(self):
-        self.assertIn(f'resourceNames: ["{self.mod.AGENT_NS_EXEC_CLUSTER_ROLE}", '
-                      f'"{self.mod.AGENT_NS_BACKEND_CLUSTER_ROLE}"]', self._read("rbac.yaml"))
+        self.assertIn(f'"{self.mod.AGENT_NS_BACKEND_CLUSTER_ROLE}"', self._rule("clusterroles").split("resourceNames")[1])
         self.assertIn(f"name: {self.mod.AGENT_NS_BACKEND_CLUSTER_ROLE}",
                       self._read("clusterrole-agent-ns-backend.yaml"))
 

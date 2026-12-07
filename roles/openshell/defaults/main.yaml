@@ -56,7 +56,7 @@ openshell_oidc_audience: "openshell-cli"
 # keep this on and the clients narrow.
 openshell_gateway_network_policy: true
 # Pods that may connect, by namespace and labels. With claw on: the agent operator (manages
-# workspaces) and the platform gateway's Envoy (routes users to openshell agents, after its
+# workspaces) and the platform gateway's Envoy (routes users to agents, after its
 # sign-in and owner check). Pods, not whole namespaces: the console, the API and the MCP
 # servers share the operator's namespace, and the AI Gateway's Envoy the platform gateway's.
 openshell_gateway_clients: >-

@@ -1,22 +1,56 @@
 # Copyright (C) 2025-2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""Harnesses: the agent program the openshell runtime runs in a sandbox.
+"""Harnesses: the agent program the runtime runs in an agent's OpenShell sandbox.
 
-The runtime owns everything around the program: the workspace, the model provider and its
-key, the identity proxy, the network policy and the sandbox's lifecycle. A harness says what
-the program is: its start command, environment, config file, port and the binaries that make
-its network calls. Each harness serves an OpenAI-style API on loopback at `port` and trusts
-the x-gw-user header the platform gateway sets.
+spec.runtime names the harness. The runtime (openshell_adapter) owns everything around the
+program: the workspace, the model provider and its key, the identity proxy, the network policy
+and the sandbox's lifecycle. A harness says what the program is: its image, start command,
+environment, config file, port and the binaries that make its network calls.
+
+Every harness must:
+- serve an OpenAI-style chat API (and any dashboard) on loopback at `port`, trusting the
+  x-gw-user header: the sandbox's relay is the only way in, after the platform gateway;
+- send model calls to the base URL and key it is given (the key may be a placeholder the
+  supervisor resolves) and reach MCP servers at the URLs it is given, over SSE;
+- read its config from `config_path`, which a restart (the `restart` command) re-reads;
+- keep its state under /sandbox, which survives restarts; the workspace files go to `workspace`.
+
+A new harness is a class with the attributes and methods of OpenClawHarness, and an entry in
+from_config.
 """
 import base64
 import json
+import os
 import secrets
 
-import claw_adapter
+TEMPLATE_DIR = os.path.dirname(os.path.abspath(__file__))
+# Sent when no key is needed: the in-cluster AI Gateway takes none.
+NO_KEY = "sk-no-key-needed"
+# A secret reference the supervisor resolves to the model provider's key.
+PROVIDER_KEY = "${OPENAI_API_KEY}"
+
+
+def from_config(os_cfg):
+    """The harnesses this cluster runs, by spec.runtime name."""
+    return {OpenClawHarness.name: OpenClawHarness(image=os_cfg["image"])}
+
+
+def _render(template_name, **values):
+    """Render a YAML template with [[ ]] / [% %] / [# #] delimiters (no clash with Helm or YAML)."""
+    import yaml  # noqa: PLC0415
+    from jinja2 import Environment, FileSystemLoader, StrictUndefined  # noqa: PLC0415
+    env = Environment(
+        loader=FileSystemLoader(TEMPLATE_DIR), undefined=StrictUndefined,
+        variable_start_string="[[", variable_end_string="]]",
+        block_start_string="[%", block_end_string="%]",
+        comment_start_string="[#", comment_end_string="#]",
+        # YAML output, not HTML: values are JSON-encoded in the template instead.
+        trim_blocks=True, lstrip_blocks=True, autoescape=False)  # nosec B701
+    return yaml.safe_load(env.get_template(template_name).render(**values))
 
 
 class OpenClawHarness:
-    """OpenClaw's gateway, configured like the claw runtime's OpenClawInstance."""
+    """OpenClaw's gateway."""
 
     name = "openclaw"
     workspace = "/sandbox/.openclaw/workspace"
@@ -25,6 +59,13 @@ class OpenClawHarness:
     port = 18789
     # The binaries the policy lets reach the network.
     binaries = ["/usr/local/bin/node"]
+    # spec.skills OpenClaw implements itself: config tools and bundled plugins.
+    skills = {
+        "shell": {"tools": {"exec": {"mode": "full"}}},
+        "browser-automation": {"plugins": ["browser-automation"]},
+        "diagram-maker": {"plugins": ["diagram-maker"]},
+        "canvas": {"plugins": ["canvas"]},
+    }
     # OpenClaw's own loopback clients (a subagent handing its result back, for one) carry no
     # x-gw-user, so trusted-proxy auth refuses them; a password admits loopback callers that send
     # it. Kept in a Secret so every config rewrite renders the same file and does not restart it.
@@ -38,6 +79,9 @@ class OpenClawHarness:
     # bracket keeps pkill -f from matching this shell's own command line, which would kill it.
     restart = ["sh", "-c", "pkill -f '[o]penclaw-gateway' || true"]
 
+    def __init__(self, image):
+        self.image = image
+
     def environment(self, config):
         """The environment the start command needs, given the rendered config."""
         # SQLite (OpenClaw's memory index) puts temp files in /var/tmp before /tmp. /var/tmp
@@ -49,41 +93,27 @@ class OpenClawHarness:
                 "OC_CONFIG_B64": base64.b64encode(config.encode()).decode()}
 
     def config(self, runtime, ctx):
-        """openclaw.json: the claw runtime's config, served on loopback behind the gateway relay."""
+        """openclaw.json for this agent."""
         tools, plugins = {}, []
         for skill in ctx.skills or []:
-            tools.update(claw_adapter.SKILL_MAP.get(skill, {}).get("tools", {}))
-            plugins.extend(claw_adapter.SKILL_MAP.get(skill, {}).get("plugins", []))
-        # Code execution is this runtime's purpose: exec is always on, in the sandboxed pod.
-        tools.update(claw_adapter.SKILL_MAP["shell"]["tools"])
+            tools.update(self.skills.get(skill, {}).get("tools", {}))
+            plugins.extend(self.skills.get(skill, {}).get("plugins", []))
+        # Code execution is the sandbox's purpose: exec is always on.
+        tools.update(self.skills["shell"]["tools"])
         mcp_servers, _ = runtime._mcp_wiring(ctx)
-        # The relay delivers every request from loopback, after the platform gateway signed the
-        # user in and named them in x-gw-user; nothing else can reach the relay.
-        cfg = {**runtime.cfg, "trustedProxies": ["127.0.0.1/32"]}
-        model = runtime._model_vars(ctx)
-        cr = claw_adapter._render_cr(
-            "openclaw-instance.yaml.j2", cfg=cfg, name=ctx.name, namespace=ctx.namespace,
-            cr_namespace=ctx.cr_namespace, owner_label=ctx.owner.replace("@", "_at_"),
-            model_key_secret="unused", tools=tools, plugins=plugins, tools_deny=ctx.tools_deny,
-            mcp_servers=mcp_servers, web_fetch_proxy="", **model)
-        config = cr["spec"]["config"]["raw"]
-        provider, _, key = runtime.model_gateway(ctx)
-        config["models"]["providers"][provider]["apiKey"] = key
-        # What the OpenClaw operator adds on the claw runtime: without gateway.mode OpenClaw
-        # refuses to start. Loopback only: the supervisor's relay is the way in.
-        config["gateway"].update(mode="local", bind="loopback", port=self.port)
-        config["gateway"]["auth"]["password"] = self._password(runtime, ctx)
-        # /tmp, OpenClaw's default log dir, is wiped on every restart, so the log of a failure was
-        # gone after the next update. A fixed name is not pruned daily: cap it (5 archives kept).
-        config["logging"] = {"file": self.log_path, "maxFileBytes": 10 * 1024 * 1024}
+        _, _, key = runtime.model_gateway(ctx)
         # Memory embeddings go through LiteLLM with the agent's own key, like its chats, so no
         # rule needs the AI Gateway, where any model answers with no key and no accounting.
         # Without LiteLLM they go to the embedding URL (the embedding model's own), which the
         # policy then allows.
-        search = config.get("memory", {}).get("search")
-        if search and runtime.genai:
-            search["remote"] = {"baseUrl": runtime.os_cfg["modelBaseUrl"] or runtime.model_base_url,
-                                "apiKey": "${OPENAI_API_KEY}"}
+        embedding = ((runtime.os_cfg["modelBaseUrl"] or runtime.model_base_url, PROVIDER_KEY) if runtime.genai
+                     else (runtime.cfg["embeddingBaseUrl"], NO_KEY))
+        config = _render(
+            "openclaw.json.j2", cfg=runtime.cfg, name=ctx.name, cr_namespace=ctx.cr_namespace,
+            tools=tools, plugins=plugins, tools_deny=ctx.tools_deny, mcp_servers=mcp_servers,
+            model_key=key, embedding_base_url=embedding[0], embedding_key=embedding[1],
+            password=self._password(runtime, ctx), port=self.port, log_path=self.log_path,
+            **runtime._model_vars(ctx))
         return json.dumps(config, indent=2)
 
     def _password(self, runtime, ctx):
@@ -118,6 +148,3 @@ class OpenClawHarness:
                 raise
             return self._password(runtime, ctx)  # made by a concurrent reconcile: use that one
         return password
-
-
-HARNESSES = {OpenClawHarness.name: OpenClawHarness}

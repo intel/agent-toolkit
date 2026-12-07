@@ -13,8 +13,9 @@ The toolkit registers the **GenAI Gateway** (LiteLLM) as an OpenShell provider, 
 OpenShell sandboxes call models through LiteLLM with a dedicated, budgeted virtual key that
 never enters the sandbox.
 
-OpenShell is **optional** and **off by default** (`openshell_enabled: false`). With claw on, it also
-runs claw agents: see [the `openshell` runtime](claw.md#openshell-runtime).
+OpenShell is **optional** and **off by default** (`openshell_enabled: false`), except with claw:
+claw runs every agent in an OpenShell sandbox, so `claw_enabled: true` turns it on (see
+[How an agent runs](claw.md#how-an-agent-runs)).
 
 ---
 
@@ -623,7 +624,7 @@ OpenShell creates the sandbox NetworkPolicies itself:
   (`openshell-workspace` chart).
 
 In a workspace namespace that is in the Istio ambient mesh (claw agent namespaces are), two
-things are needed, and the agent operator adds both for `openshell` agents:
+things are needed, and the agent operator adds both for its agents:
 
 - the workload pod carries `ambient.istio.io/dns-capture: "false"`. ztunnel's DNS proxy answers
   the sandbox runtime's DNS self-check in a way it rejects (`TCP DNS probe response is
@@ -671,7 +672,8 @@ kubelet, which NetworkPolicy does not filter, so admin access keeps working.
 
 ## Removal
 
-The toolkit has no per-component uninstall. To remove OpenShell from a running cluster, set
+The toolkit has no per-component uninstall. Claw needs OpenShell, so with claw on, remove claw first
+([claw.md](claw.md#validate-and-remove)). To remove OpenShell from a running cluster, set
 `openshell_enabled: false` in `config.agent-toolkit.yaml` (so a later run does not reinstall it), then run
 these steps on the control plane. They use the default names; if you changed them in
 `config.agent-toolkit.yaml`, use yours.

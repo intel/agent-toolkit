@@ -256,7 +256,7 @@ export default function AgentDetail() {
                   </>
                 ) : (
                   <span className="text-muted-foreground">
-                    cluster default{spec.runtime === "openshell" ? " (GenAI Gateway)" : ""}
+                    cluster default (GenAI Gateway)
                   </span>
                 )
               }
@@ -332,11 +332,7 @@ export default function AgentDetail() {
         </Card>
       </section>
 
-      {isOwner && (
-        spec.runtime === "openshell"
-          ? <OpenShellModelEditor ns={ns} name={name} model={spec.model || {}} reload={load} />
-          : <ModelEditor ns={ns} name={name} model={spec.model || {}} modelSecretRef={spec.modelSecretRef} reload={load} />
-      )}
+      {isOwner && <ModelEditor ns={ns} name={name} model={spec.model || {}} reload={load} />}
 
       {isOwner && (
         <SkillsEditor ns={ns} name={name} skills={spec.skills || []} tools={spec.tools || []} reload={load} />
@@ -374,96 +370,9 @@ function Kv({ k, v }: { k: string; v: React.ReactNode }) {
   );
 }
 
+// An agent reaches models only through the cluster's gateways, which hold any key: the owner
+// picks a gateway and a model it serves; no base URL or key.
 function ModelEditor({
-  ns, name, model, modelSecretRef, reload,
-}: {
-  ns: string; name: string;
-  model: { provider?: string; id?: string; name?: string; baseUrl?: string };
-  modelSecretRef?: string; reload: () => void;
-}) {
-  const [provider, setProvider] = useState(model.provider || "");
-  const [id, setId] = useState(model.id || "");
-  const [dispName, setDispName] = useState(model.name || "");
-  const [baseUrl, setBaseUrl] = useState(model.baseUrl || "");
-  const [apiKey, setApiKey] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [msg, setMsg] = useState("");
-
-  async function save() {
-    setBusy(true); setError(""); setMsg("");
-    try {
-      const body: any = { model: { provider, id, name: dispName, baseUrl } };
-      if (apiKey) body.modelApiKey = apiKey;
-      const res = await fetch(`/api/agents/${ns}/${name}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
-      setMsg("Saved — operator is re-provisioning the backend (pod will roll).");
-      setApiKey("");
-      reload();
-    } catch (e: any) {
-      setError(String(e?.message ?? e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <section className="space-y-2">
-      <div>
-        <h2 className="text-base font-semibold">Model</h2>
-        <p className="text-xs text-muted-foreground">
-          Leave blank to use the cluster-default model. Changing any field re-provisions the backend
-          (pod rolls). The API key is stored in a per-agent Secret and never appears here or in the
-          agent resource.
-        </p>
-      </div>
-      <ErrorBanner error={error} />
-      <SuccessNote msg={msg} />
-      <Card>
-        <CardContent className="space-y-3 pt-4">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <Label htmlFor="m-provider">Provider</Label>
-              <Input id="m-provider" type="text" placeholder="e.g. openai, auto_router" value={provider} onChange={(e) => setProvider(e.target.value)} />
-            </div>
-            <div>
-              <Label htmlFor="m-id">Model id</Label>
-              <Input id="m-id" type="text" placeholder="e.g. smart_router" value={id} onChange={(e) => setId(e.target.value)} />
-            </div>
-          </div>
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <Label htmlFor="m-name">Display name</Label>
-              <Input id="m-name" type="text" placeholder="optional" value={dispName} onChange={(e) => setDispName(e.target.value)} />
-            </div>
-            <div className="col-span-2">
-              <Label htmlFor="m-baseurl">Base URL</Label>
-              <Input id="m-baseurl" type="text" placeholder="OpenAI-compatible; blank = default endpoint" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
-            </div>
-          </div>
-          <div>
-            <Label htmlFor="m-key">API key / token</Label>
-            <SecretInput id="m-key" value={apiKey} onChange={setApiKey}
-              placeholder={modelSecretRef ? "leave blank to keep the current key" : "no key set"} />
-            {modelSecretRef && <p className="mt-1 text-xs text-muted-foreground">Current key secret: {modelSecretRef}</p>}
-          </div>
-        </CardContent>
-        <CardFooter>
-          <Button disabled={busy} onClick={save}>{busy ? "Saving…" : "Save model"}</Button>
-        </CardFooter>
-      </Card>
-    </section>
-  );
-}
-
-// An openshell agent reaches models only through the cluster's gateways, which hold any key: the
-// owner picks a gateway and a model it serves; no base URL or key.
-function OpenShellModelEditor({
   ns, name, model, reload,
 }: {
   ns: string; name: string; model: { provider?: string; id?: string }; reload: () => void;

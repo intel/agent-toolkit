@@ -3,9 +3,8 @@
 """Agent operator: reconciles intel-stack.io/v1alpha1 Agent resources.
 
 The operator owns the platform side of an agent (namespace, isolation, identity,
-memory) and delegates the runtime workload to the adapter spec.runtime names: claw
-manages one OpenClawInstance per Agent (and never writes its own fields); openshell runs
-OpenClaw in an OpenShell sandbox in the agent namespace.
+memory) and delegates the workload to the runtime (openshell_adapter): an OpenShell sandbox
+in the agent namespace, running the harness spec.runtime names (harness.py).
 
 Lifecycle: Pending -> Running <-> IdleSuspended; Failed on invalid input.
 """
@@ -16,7 +15,6 @@ import json
 import logging
 import os
 import re
-import secrets
 import threading
 import types
 
@@ -24,7 +22,7 @@ import kopf
 import kubernetes
 import kubernetes.config
 
-import claw_adapter
+import harness
 import openshell_adapter
 
 API_GROUP, API_VERSION, AGENT_PLURAL = "intel-stack.io", "v1alpha1", "agents"
@@ -49,15 +47,11 @@ def _env_bool(key, default="false"):
 # ── Configuration ────────────────────────────────────────────────────────────
 OPERATOR_NAMESPACE = os.environ.get("OPERATOR_NAMESPACE", "agent-operator-system")
 OPERATOR_SA_NAME = os.environ.get("OPERATOR_SA_NAME", "agent-operator")
-# Holds pods/exec with no ClusterRoleBinding; bound per agent namespace only.
-AGENT_NS_EXEC_CLUSTER_ROLE = os.environ.get("AGENT_NS_EXEC_CLUSTER_ROLE", "agent-operator-agent-ns-exec")
-AGENT_NS_EXEC_BINDING = "agent-ns-exec"
 # The API backend's Secret access, bound per agent namespace instead of cluster-wide.
 AGENT_NS_BACKEND_CLUSTER_ROLE = os.environ.get("AGENT_NS_BACKEND_CLUSTER_ROLE", "agent-operator-agent-ns-backend")
 BACKEND_SA_NAME = os.environ.get("BACKEND_SA_NAME", "agent-backend")
 AUTO_SUSPEND_IDLE_MINUTES = int(os.environ.get("AUTO_SUSPEND_IDLE_MINUTES") or 240)
-# The openshell runtime (OpenShell gateway in operator workspace mode); off = claw only.
-OPENSHELL_ENABLED = _env_bool("OPENSHELL_ENABLED")
+# The OpenShell gateway, in operator workspace mode: every agent's sandbox.
 OPENSHELL_NAMESPACE = os.environ.get("OPENSHELL_NAMESPACE", "openshell-system")
 OPENSHELL_SERVICE = os.environ.get("OPENSHELL_SERVICE", "openshell")
 # The Envoy Gateway Backend the /gw/ routes use (chart): TLS to the OpenShell gateway, HTTP/1.1
@@ -109,13 +103,6 @@ MAX_AGENTS_PER_OWNER = int(os.environ.get("MAX_AGENTS_PER_OWNER") or 0)
 
 # Per-agent proxies run from this operator's own image (/code), configured by ConfigMap.
 PROXY_IMAGE = os.environ.get("PROXY_IMAGE", "")
-WEB_FETCH_PROXY_ENABLED = _env_bool("WEB_FETCH_PROXY_ENABLED")
-WEB_FETCH_PROXY_PORT = int(os.environ.get("WEB_FETCH_PROXY_PORT") or 8888)
-WEB_FETCH_PROXY_HTTP_PROXY = os.environ.get("WEB_FETCH_PROXY_HTTP_PROXY", "")
-WEB_FETCH_PROXY_HTTPS_PROXY = os.environ.get("WEB_FETCH_PROXY_HTTPS_PROXY", "")
-WEB_FETCH_PROXY_NO_PROXY = os.environ.get("WEB_FETCH_PROXY_NO_PROXY", "")
-WEB_FETCH_PROXY_NAME = "web-fetch-proxy"
-WEB_FETCH_PROXY_LABELS = {**MANAGED_BY, "intel-stack.io/component": "web-fetch-proxy"}
 
 # Per-agent identity proxy, the only holder of the agent's client secret.
 # One port per identity tool, from PORT_BASE; the NetworkPolicy opens the whole span.
@@ -140,7 +127,6 @@ GW_ROLE = "agent-viewer"
 # Envoy authorizes a dashboard websocket only when it opens, so it is closed after this long
 # and the dashboard reconnects through the policy: the most a revoked user keeps it.
 GW_DASHBOARD_SESSION = os.environ.get("GW_DASHBOARD_SESSION", "5m")
-GW_PORT = 18789
 
 KEYCLOAK_URL = os.environ.get("KEYCLOAK_URL", "").rstrip("/")
 # The realm's public issuer, which its tokens carry and browsers sign in at.
@@ -206,30 +192,31 @@ def _memory_schema(name, spec):
 
 
 def _runtime_error(name, spec, agent_ns):
-    """Why this Agent's runtime cannot host it, or None."""
+    """Why this Agent cannot run here, or None."""
     runtime = _runtime(spec)
-    if runtime not in ADAPTERS:
-        return f"runtime '{runtime}' is not enabled on this cluster"
-    if runtime == "openshell":
-        limit = openshell_adapter.MAX_WORKSPACE_NAME
-        if len(agent_ns) > limit:
-            room = limit - len(f"agent-{_owner_username(spec)}-")
-            hint = (f"use an agent name of at most {room} characters" if room > 0
-                    else "this username leaves no room for an agent name")
-            return (f"openshell agents need a namespace of at most {limit} characters: "
-                    f"'{agent_ns}' is {len(agent_ns)}; {hint}")
-        # The sandbox reaches models only through the cluster's gateways, which hold any key.
-        model = spec.get("model") or {}
-        if model.get("baseUrl") or spec.get("modelSecretRef"):
-            return ("openshell agents use the cluster's model gateway: spec.model.baseUrl and "
-                    "spec.modelSecretRef are not supported")
-        if model.get("provider") and model["provider"] not in OPENSHELL_MODEL_PROVIDERS:
-            if model["provider"] == os.environ.get("OPENSHELL_PROVIDER_NAME", "genai-gateway"):
-                # Not moved to the AI Gateway silently: it has neither LiteLLM's accounting nor its guardrail.
-                return (f"model provider '{model['provider']}' needs LiteLLM, which this cluster doesn't run; "
-                        f"set the agent's model provider to {' or '.join(OPENSHELL_MODEL_PROVIDERS)}")
-            return (f"openshell agents use model provider {' or '.join(OPENSHELL_MODEL_PROVIDERS)}, "
-                    f"not '{model['provider']}'")
+    if runtime in REMOVED_RUNTIMES:
+        return REMOVED_RUNTIMES[runtime]
+    if runtime not in _get_adapter().harnesses:
+        return f"runtime '{runtime}' is not available on this cluster"
+    limit = openshell_adapter.MAX_WORKSPACE_NAME
+    if len(agent_ns) > limit:
+        room = limit - len(f"agent-{_owner_username(spec)}-")
+        hint = (f"use an agent name of at most {room} characters" if room > 0
+                else "this username leaves no room for an agent name")
+        return (f"agents need a namespace of at most {limit} characters: "
+                f"'{agent_ns}' is {len(agent_ns)}; {hint}")
+    # The sandbox reaches models only through the cluster's gateways, which hold any key.
+    model = spec.get("model") or {}
+    if model.get("baseUrl") or spec.get("modelSecretRef"):
+        return ("agents use the cluster's model gateway: spec.model.baseUrl and "
+                "spec.modelSecretRef are not supported")
+    if model.get("provider") and model["provider"] not in OPENSHELL_MODEL_PROVIDERS:
+        if model["provider"] == os.environ.get("OPENSHELL_PROVIDER_NAME", "genai-gateway"):
+            # Not moved to the AI Gateway silently: it has neither LiteLLM's accounting nor its guardrail.
+            return (f"model provider '{model['provider']}' needs LiteLLM, which this cluster doesn't run; "
+                    f"set the agent's model provider to {' or '.join(OPENSHELL_MODEL_PROVIDERS)}")
+        return (f"agents use model provider {' or '.join(OPENSHELL_MODEL_PROVIDERS)}, "
+                f"not '{model['provider']}'")
     return None
 
 
@@ -251,7 +238,7 @@ class AgentContext:
         self.namespace = _agent_ns(name, self.spec)
         self.cr_namespace = _owner_ns(self.spec)
         self.memory_schema = _memory_schema(name, self.spec)
-        self.runtime = _runtime(self.spec)
+        self.runtime = _runtime(self.spec)  # the harness
         self.owner = self.spec.get("owner", {}).get("principal", "unknown")
         self.skills = self.spec.get("skills", ["shell", "read_file", "list_files"])
         self.custom_tools = self.spec.get("tools", [])
@@ -259,7 +246,6 @@ class AgentContext:
         self.workspace_files = self.spec.get("workspace", {}) or {}
         self.logger = logger
         self.model = self.spec.get("model", {}) or {}
-        self.model_api_key = self._read_secret_key(self.spec.get("modelSecretRef"), "apiKey")
         self.github_token = self._read_secret_key(self.spec.get("githubTokenSecretRef"), "token")
 
     def _read_secret_key(self, secret_name, key):
@@ -283,16 +269,22 @@ class AgentContext:
         return None
 
 
-ADAPTERS = {}
+ADAPTER = None  # the runtime, made at startup
+DEFAULT_RUNTIME = "openclaw"
+# spec.runtime values of Agents made before harnesses: "openshell" ran OpenClaw, as "openclaw" does.
+RUNTIME_ALIASES = {"openshell": "openclaw"}
+# An Agent of a removed runtime is refused; deleting it still cleans up.
+REMOVED_RUNTIMES = {"claw": "the claw runtime was removed: delete this agent and create it again"}
 
 
 def _runtime(spec):
-    return (spec or {}).get("runtime") or "claw"
+    """The Agent's harness name."""
+    runtime = (spec or {}).get("runtime") or DEFAULT_RUNTIME
+    return RUNTIME_ALIASES.get(runtime, runtime)
 
 
 def _get_adapter(spec=None):
-    """The adapter of the Agent's spec.runtime; KeyError for a runtime that is not enabled."""
-    return ADAPTERS[_runtime(spec)]
+    return ADAPTER
 
 
 @kopf.on.startup()
@@ -312,16 +304,12 @@ def configure(settings: kopf.OperatorSettings, logger, **_):
         tools=_tool_table,
         identity_proxy_port_base=IDENTITY_PROXY_PORT_BASE,
         identity_proxy_port_span=IDENTITY_PROXY_PORT_SPAN,
-        web_fetch_proxy_enabled=WEB_FETCH_PROXY_ENABLED,
-        web_fetch_proxy_port=WEB_FETCH_PROXY_PORT,
         mesh_ambient=MESH_AMBIENT,
     )
-    ADAPTERS["claw"] = claw_adapter.ClawAdapter(core, claw_adapter.config_from_env())
-    if OPENSHELL_ENABLED:
-        ADAPTERS["openshell"] = openshell_adapter.OpenShellAdapter(core, openshell_adapter.config_from_env())
+    global ADAPTER
+    ADAPTER = openshell_adapter.OpenShellAdapter(core, openshell_adapter.config_from_env())
     logger.info(f"Per-agent identity: keycloak={KEYCLOAK_URL} realm={KEYCLOAK_REALM}; "
-                f"web_fetch proxy={'on' if WEB_FETCH_PROXY_ENABLED else 'off'}; "
-                f"runtimes={sorted(ADAPTERS)}")
+                f"harnesses={sorted(ADAPTER.harnesses)}")
 
 
 # ── Handlers ─────────────────────────────────────────────────────────────────
@@ -336,7 +324,7 @@ def on_resume(spec, status, patch, name, namespace, logger, **_):
 
     Suspended agents keep their state; only their Keycloak scopes and proxy code are refreshed."""
     if (spec or {}).get("desiredState") == "Suspended" or (status or {}).get("phase") == "IdleSuspended":
-        if _owner_ns_matches(spec, namespace):
+        if _managed(spec, namespace):
             _reconcile_kc_audiences(name, spec, logger)
             _reconcile_proxy_images(name, spec, logger)
         return
@@ -354,6 +342,11 @@ def _owner_ns_matches(spec, namespace):
         return namespace == _owner_ns(spec)
     except ValueError:
         return False
+
+
+def _managed(spec, namespace):
+    """An Agent this operator runs: in its owner's namespace, of a runtime that still exists."""
+    return _owner_ns_matches(spec, namespace) and _runtime(spec) not in REMOVED_RUNTIMES
 
 
 def _reconcile(spec, patch, name, namespace, logger, resuming):
@@ -377,12 +370,12 @@ def _reconcile(spec, patch, name, namespace, logger, resuming):
     if len(agent_ns) > _MAX_DERIVED_NAME:
         return _fail(patch, name, logger,
                      f"derived name '{agent_ns}' is {len(agent_ns)} chars, limit {_MAX_DERIVED_NAME}")
-    runtime_error = _runtime_error(name, spec, agent_ns)
-    if runtime_error:
-        return _fail(patch, name, logger, runtime_error)
     # Owner "operator" with agent "system" would otherwise land in the operator's own namespace.
     if agent_ns in (OPERATOR_NAMESPACE, SANDBOX_NAMESPACE):
         return _fail(patch, name, logger, f"derived namespace '{agent_ns}' is reserved for the platform")
+    runtime_error = _runtime_error(name, spec, agent_ns)
+    if runtime_error:
+        return _fail(patch, name, logger, runtime_error)
     # Admission control for new agents only; lowering the cap never fails admitted ones.
     if MAX_AGENTS_PER_OWNER > 0 and not resuming:
         count = _owner_agent_count(owner)
@@ -396,13 +389,11 @@ def _reconcile(spec, patch, name, namespace, logger, resuming):
         _ensure_namespace(agent_ns, owner, name, logger)
     except ValueError as e:
         return _fail(patch, name, logger, str(e))
-    # Isolation before the workload, so its pod is born constrained. An openshell sandbox's
-    # web access is its policy's allowlist; it needs no proxy.
-    if _runtime(spec) == "claw":
-        _apply_web_fetch_proxy(agent_ns, spec.get("webFetchAllowlist", []), logger)
+    # Isolation before the workload, so its pod is born constrained. The sandbox's web access is
+    # its policy's allowlist.
     _apply_network_policy(agent_ns, logger)
     _apply_resource_quota(agent_ns, logger)
-    _grant_agent_ns_exec(agent_ns, logger)
+    _grant_agent_ns_access(agent_ns, logger)
     _apply_gateway_route(name, spec, logger)
 
     conditions, failures = [], []
@@ -421,7 +412,6 @@ def _reconcile(spec, patch, name, namespace, logger, resuming):
     _cond("IdentityReady", kc_ok,
           f"Keycloak client {_kc_client_id(name, spec)}" if kc_ok
           else "Keycloak client provisioning failed")
-    _create_gateway_secret(name, agent_ns, logger)
 
     schema = _provision_agent_memory(name, spec, logger)
     if schema:
@@ -438,7 +428,7 @@ def _reconcile(spec, patch, name, namespace, logger, resuming):
         patch.status["backendRef"] = backend_ref
     backend_ok = _cond("BackendReady", bool(backend_ref),
                        f"{backend_ref['kind']} {backend_ref['name']}" if backend_ref
-                       else f"the {_runtime(spec)} backend was not created")
+                       else f"the sandbox of '{name}' was not created")
     model_context = _model_context_condition(ctx)
     if model_context:
         conditions.append(model_context)  # a warning: an assumed or capped size does not fail the agent
@@ -477,7 +467,7 @@ def on_update(patch, name, logger, **_):
 @kopf.on.field(API_GROUP, API_VERSION, AGENT_PLURAL, field="spec.desiredState")
 def on_desired_state(new, old, status, spec, name, namespace, patch, logger, **_):
     """Suspend and resume. Idempotent: auto-suspend also flips desiredState."""
-    if old is None or not _owner_ns_matches(spec, namespace):
+    if old is None or not _managed(spec, namespace):
         return
     phase = (status or {}).get("phase")
     ctx = AgentContext(name, spec, logger)
@@ -503,12 +493,12 @@ def on_capabilities_change(reason, old, new, spec, status, name, namespace, patc
     """Re-render and roll the backend on a live edit.
 
     Gated on `reason`, not `old is None`: a field absent at creation also reports old=None."""
-    if reason == kopf.Reason.CREATE or old == new or not _owner_ns_matches(spec, namespace):
+    if reason == kopf.Reason.CREATE or old == new or not _managed(spec, namespace):
         return
     _reconcile_kc_audiences(name, spec, logger)
     ctx = AgentContext(name, spec, logger)
     try:
-        _grant_agent_ns_exec(ctx.namespace, logger)
+        _grant_agent_ns_access(ctx.namespace, logger)
         _get_adapter(spec).update(ctx)
         patch.status["lastActivity"] = _now()
         model_context = _model_context_condition(ctx)
@@ -524,7 +514,7 @@ def on_capabilities_change(reason, old, new, spec, status, name, namespace, patc
 def on_workspace_change(reason, old, new, spec, name, namespace, patch, logger, **_):
     """Write only the files whose spec content changed. The agents keep editing the others
     (a team's GOALS.md, DECISIONS.md), and other spec edits leave the workspace alone."""
-    if reason == kopf.Reason.CREATE or old == new or not _owner_ns_matches(spec, namespace):
+    if reason == kopf.Reason.CREATE or old == new or not _managed(spec, namespace):
         return
     old = old or {}
     changed = {path: content for path, content in (new or {}).items() if old.get(path) != content}
@@ -535,7 +525,7 @@ def on_workspace_change(reason, old, new, spec, name, namespace, patch, logger, 
         return
     ctx = AgentContext(name, spec, logger)
     try:
-        _grant_agent_ns_exec(ctx.namespace, logger)
+        _grant_agent_ns_access(ctx.namespace, logger)
         _get_adapter(spec).seed(ctx, changed)
         patch.status["lastActivity"] = _now()
     except Exception as e:
@@ -544,19 +534,10 @@ def on_workspace_change(reason, old, new, spec, name, namespace, patch, logger, 
 
 @kopf.on.field(API_GROUP, API_VERSION, AGENT_PLURAL, field="spec.webFetchAllowlist")
 def on_web_fetch_allowlist_change(spec, name, namespace, patch, logger, **_):
-    """The proxy re-reads its allowlist per request, so no pod roll is needed."""
-    if not _owner_ns_matches(spec, namespace):
+    """Network policy is live: the supervisor applies the new allowlist without a restart."""
+    if not _managed(spec, namespace):
         return
-    if _runtime(spec) == "openshell":
-        # Network policy is live: the supervisor applies the new allowlist without a restart.
-        _get_adapter(spec).update_policy(AgentContext(name, spec, logger))
-        patch.status["lastActivity"] = _now()
-        return
-    if not WEB_FETCH_PROXY_ENABLED:
-        return
-    agent_ns = _agent_ns(name, spec)
-    _apply_web_fetch_proxy(agent_ns, spec.get("webFetchAllowlist", []), logger)
-    _apply_network_policy(agent_ns, logger)
+    _get_adapter(spec).update_policy(AgentContext(name, spec, logger))
     patch.status["lastActivity"] = _now()
 
 
@@ -571,7 +552,7 @@ def auto_idle_suspend(spec, status, name, namespace, patch, logger, **_):
     except ValueError:
         return
     idle_min = (datetime.datetime.now(datetime.timezone.utc) - last).total_seconds() / 60.0
-    if idle_min < AUTO_SUSPEND_IDLE_MINUTES or not _owner_ns_matches(spec, namespace):
+    if idle_min < AUTO_SUSPEND_IDLE_MINUTES or not _managed(spec, namespace):
         return
     logger.info(f"Auto-suspending '{name}' (idle {idle_min:.0f}m >= {AUTO_SUSPEND_IDLE_MINUTES}m)")
     _reap_agent_sandboxes(name, spec, logger, "auto-idle")
@@ -587,14 +568,12 @@ def auto_idle_suspend(spec, status, name, namespace, patch, logger, **_):
 @kopf.timer(API_GROUP, API_VERSION, AGENT_PLURAL, interval=30.0, initial_delay=10.0)
 def pod_readiness(spec, status, name, namespace, patch, logger, **_):
     """Keep a PodReady condition, so clients can tell whether the agent answers now."""
-    if not _owner_ns_matches(spec, namespace):
+    if not _managed(spec, namespace):
         return
     _apply_gateway_route(name, spec, logger)  # catches grants that expired since the last pass
-    adapter = ADAPTERS.get(_runtime(spec))
-    ready = (adapter.ready(AgentContext(name, spec, logger)) if hasattr(adapter, "ready")
-             else _pod_ready(_agent_ns(name, spec), name))
-    if hasattr(adapter, "stopped"):
-        _restart_stopped(adapter, ready, spec, status, name, patch, logger)
+    adapter = _get_adapter(spec)
+    ready = adapter.ready(AgentContext(name, spec, logger))
+    _restart_stopped(adapter, ready, spec, status, name, patch, logger)
     conditions = [c for c in (status or {}).get("conditions") or [] if c.get("type") != "PodReady"]
     current = next((c for c in (status or {}).get("conditions") or [] if c.get("type") == "PodReady"), {})
     if current.get("status") == ("True" if ready else "False"):
@@ -660,16 +639,6 @@ def _model_context_condition(ctx):
             "message": "; ".join(notes) if notes else f"{size} tokens"}
 
 
-def _pod_ready(agent_ns, name):
-    try:
-        pods = kubernetes.client.CoreV1Api().list_namespaced_pod(
-            agent_ns, label_selector=f"app.kubernetes.io/instance={name}").items
-    except kubernetes.client.ApiException:
-        return False
-    return any(c.type == "Ready" and c.status == "True"
-               for p in pods for c in (p.status.conditions or []) if not p.metadata.deletion_timestamp)
-
-
 @kopf.on.delete(API_GROUP, API_VERSION, AGENT_PLURAL)
 def on_delete(spec, name, namespace, logger, **_):
     """Tear down everything the agent owns; a misplaced Agent owns nothing."""
@@ -678,19 +647,41 @@ def on_delete(spec, name, namespace, logger, **_):
         return
     agent_ns = _agent_ns(name, spec)
     try:
-        _get_adapter(spec).delete(AgentContext(name, spec, logger))
+        if _runtime(spec) in REMOVED_RUNTIMES:
+            _release_openclaw_instances(agent_ns, logger)
+        else:
+            _get_adapter(spec).delete(AgentContext(name, spec, logger))
     except Exception as e:
         logger.warning(f"Backend delete for '{name}' failed (continuing): {e}")
     # Sandboxes first: their label derives from the Keycloak client id.
     _reap_agent_sandboxes(name, spec, logger, "agent-deleted")
     _delete_keycloak_client(name, logger, spec)
     _delete_gateway_route(name, spec, logger)
-    for suffix in ("-gateway-token", "-keycloak-credentials", TOOL_CREDENTIALS_SECRET_SUFFIX):
+    for suffix in ("-keycloak-credentials", TOOL_CREDENTIALS_SECRET_SUFFIX):
         _delete_secret(f"{name}{suffix}", agent_ns)
     _teardown_agent_memory(name, spec, logger)
     _delete_agent_namespace(agent_ns, name, logger)
     _reap_owner_namespace(namespace, exclude=name, logger=logger)
     logger.info(f"Agent '{name}' cleanup complete")
+
+
+def _release_openclaw_instances(agent_ns, logger):
+    """Let a claw-runtime agent's namespace go: its OpenClawInstance holds a finalizer that only
+    the OpenClaw operator, which may be gone, removes. The namespace delete takes the rest."""
+    api = kubernetes.client.CustomObjectsApi()
+    try:
+        items = api.list_namespaced_custom_object(
+            "openclaw.rocks", "v1alpha1", agent_ns, "openclawinstances").get("items", [])
+    except kubernetes.client.ApiException as e:
+        if e.status != 404:  # 404: the CRD is gone, and with it every instance
+            raise
+        return
+    for item in items:
+        if item["metadata"].get("finalizers"):
+            api.patch_namespaced_custom_object(
+                "openclaw.rocks", "v1alpha1", agent_ns, "openclawinstances", item["metadata"]["name"],
+                {"metadata": {"finalizers": None}})
+            logger.info(f"Released OpenClawInstance '{item['metadata']['name']}' in '{agent_ns}'")
 
 
 # ── Tools (cluster-scoped Tool resources) ────────────────────────────────────
@@ -763,7 +754,7 @@ def on_tool_event(logger, **_):
     for agent in agents:
         name, spec = agent["metadata"]["name"], agent.get("spec") or {}
         if (spec.get("desiredState") == "Suspended" or (agent.get("status") or {}).get("phase") != "Running"
-                or not _owner_ns_matches(spec, agent["metadata"]["namespace"])):
+                or not _managed(spec, agent["metadata"]["namespace"])):
             continue
         try:
             _get_adapter(spec).update(AgentContext(name, spec, logger))
@@ -798,20 +789,17 @@ def _gw_allowed(name, spec):
 
 
 def _gw_objects(name, spec):
-    """HTTPRoute, SecurityPolicy, BackendTrafficPolicy (operator namespace) and ReferenceGrant (agent namespace)."""
+    """HTTPRoute, SecurityPolicy and BackendTrafficPolicy, in the operator namespace."""
     agent_ns, path = _agent_ns(name, spec), _gw_path(name, spec)
     labels = {**MANAGED_BY, AGENT_LABEL: name}
     meta = {"name": agent_ns, "namespace": OPERATOR_NAMESPACE, "labels": labels}
     no_credentials = {"type": "RequestHeaderModifier", "requestHeaderModifier": {"remove": ["Authorization", "Cookie"]}}
-    backend = [{"name": name, "namespace": agent_ns, "port": GW_PORT}]
-    to_sandbox = []
-    if _runtime(spec) == "openshell":
-        # The OpenShell gateway relays to the sandbox named by Host; the chart's Backend holds the
-        # TLS settings, and its ReferenceGrant lets this route use it.
-        backend = [{"group": "gateway.envoyproxy.io", "kind": "Backend", "name": OPENSHELL_ROUTE_BACKEND,
-                    "namespace": OPENSHELL_NAMESPACE, "port": 8080}]
-        to_sandbox = [{"type": "URLRewrite", "urlRewrite": {"hostname": openshell_adapter.service_host(
-            agent_ns, name, OPENSHELL_SERVICE_DOMAIN)}}]
+    # The OpenShell gateway relays to the sandbox named by Host; the chart's Backend holds the
+    # TLS settings, and its ReferenceGrant lets this route use it.
+    backend = [{"group": "gateway.envoyproxy.io", "kind": "Backend", "name": OPENSHELL_ROUTE_BACKEND,
+                "namespace": OPENSHELL_NAMESPACE, "port": 8080}]
+    to_sandbox = {"type": "URLRewrite", "urlRewrite": {"hostname": openshell_adapter.service_host(
+        agent_ns, name, OPENSHELL_SERVICE_DOMAIN)}}
     route = {
         "apiVersion": "gateway.networking.k8s.io/v1", "kind": "HTTPRoute", "metadata": meta,
         "spec": {
@@ -821,10 +809,10 @@ def _gw_objects(name, spec):
                 {"name": "chat", "matches": [{"path": {"type": "PathPrefix", "value": f"{path}/v1/"}}],
                  "filters": [no_credentials, {"type": "URLRewrite", "urlRewrite": {
                      "path": {"type": "ReplacePrefixMatch", "replacePrefixMatch": "/v1/"},
-                     **(to_sandbox[0]["urlRewrite"] if to_sandbox else {})}}],
+                     **to_sandbox["urlRewrite"]}}],
                  "backendRefs": backend},
                 {"name": "dashboard", "matches": [{"path": {"type": "PathPrefix", "value": path}}],
-                 "filters": [no_credentials, *to_sandbox], "backendRefs": backend,
+                 "filters": [no_credentials, to_sandbox], "backendRefs": backend,
                  "timeouts": {"request": "0s"}},
             ]}}
     policy = {
@@ -862,18 +850,12 @@ def _gw_objects(name, spec):
         "spec": {"targetRefs": [{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "name": agent_ns,
                                  "sectionName": "dashboard"}],
                  "timeout": {"http": {"maxStreamDuration": GW_DASHBOARD_SESSION}}}}
-    grant = {
-        "apiVersion": "gateway.networking.k8s.io/v1beta1", "kind": "ReferenceGrant",
-        "metadata": {"name": "agent-gateway-route", "namespace": agent_ns, "labels": MANAGED_BY},
-        "spec": {"from": [{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "namespace": OPERATOR_NAMESPACE}],
-                 "to": [{"group": "", "kind": "Service", "name": name}]}}
-    return route, policy, session, grant
+    return route, policy, session
 
 
 _GW_KINDS = {"HTTPRoute": ("gateway.networking.k8s.io", "v1", "httproutes"),
              "SecurityPolicy": ("gateway.envoyproxy.io", "v1alpha1", "securitypolicies"),
-             "BackendTrafficPolicy": ("gateway.envoyproxy.io", "v1alpha1", "backendtrafficpolicies"),
-             "ReferenceGrant": ("gateway.networking.k8s.io", "v1beta1", "referencegrants")}
+             "BackendTrafficPolicy": ("gateway.envoyproxy.io", "v1alpha1", "backendtrafficpolicies")}
 
 
 def _put_custom(obj, logger):
@@ -902,14 +884,12 @@ def _put_custom(obj, logger):
 def _apply_gateway_route(name, spec, logger):
     """The policy goes first: a route without it would let anyone reach the agent."""
     if GW_HOSTNAME and KEYCLOAK_ISSUER:
-        route, policy, session, grant = _gw_objects(name, spec)
+        route, policy, session = _gw_objects(name, spec)
         if not _put_custom(policy, logger):
             _delete_gateway_route(name, spec, logger, kinds=("HTTPRoute",))
             return
         _put_custom(route, logger)
         _put_custom(session, logger)
-        if _runtime(spec) == "claw":  # an openshell route targets the OpenShell gateway instead
-            _put_custom(grant, logger)
 
 
 def _delete_gateway_route(name, spec, logger, kinds=("SecurityPolicy", "BackendTrafficPolicy", "HTTPRoute")):
@@ -935,7 +915,7 @@ def on_grant_event(body, logger, **_):
             API_GROUP, API_VERSION, ns, AGENT_PLURAL, agent).get("spec") or {}
     except kubernetes.client.ApiException:
         return
-    if _owner_ns_matches(spec, ns):
+    if _managed(spec, ns):
         _apply_gateway_route(agent, spec, logger)
 
 
@@ -1013,13 +993,12 @@ def _ensure_namespace(ns, owner, agent_name, logger):
     api.patch_namespace(ns, {"metadata": {"labels": labels}})
 
 
-def _grant_agent_ns_exec(agent_ns, logger):
-    """Namespaced grants in this agent namespace only: exec for the operator (workspace seeding)
-    and the API backend's credential Secrets. RoleBindings to chart ClusterRoles it may `bind`."""
+def _grant_agent_ns_access(agent_ns, logger):
+    """The API backend's credential Secrets, in this agent namespace only: a RoleBinding to the
+    chart ClusterRole the operator may `bind`."""
     rbac = kubernetes.client.RbacAuthorizationV1Api()
-    grants = [(AGENT_NS_EXEC_BINDING, AGENT_NS_EXEC_CLUSTER_ROLE, OPERATOR_SA_NAME, OPERATOR_NAMESPACE)]
-    if BACKEND_SA_NAME:
-        grants.append(("agent-backend", AGENT_NS_BACKEND_CLUSTER_ROLE, BACKEND_SA_NAME, OPERATOR_NAMESPACE))
+    grants = [("agent-backend", AGENT_NS_BACKEND_CLUSTER_ROLE, BACKEND_SA_NAME, OPERATOR_NAMESPACE)] \
+        if BACKEND_SA_NAME else []
     for name, role, sa, sa_ns in grants:
         binding = kubernetes.client.V1RoleBinding(
             metadata=kubernetes.client.V1ObjectMeta(name=name, namespace=agent_ns, labels=MANAGED_BY),
@@ -1139,34 +1118,6 @@ def _apply_identity_proxy(agent_name, agent_ns, routes, logger, tool_credentials
     logger.info(f"Applied identity proxy ({len(routes)} route(s)) in '{agent_ns}'")
 
 
-def _apply_web_fetch_proxy(agent_ns, allowlist, logger):
-    """Per-agent forward proxy enforcing spec.webFetchAllowlist (empty = deny all)."""
-    if not WEB_FETCH_PROXY_ENABLED:
-        return
-    c = kubernetes.client
-    core = c.CoreV1Api()
-    cm_name = f"{WEB_FETCH_PROXY_NAME}-allowlist"
-    cm = c.V1ConfigMap(
-        metadata=c.V1ObjectMeta(name=cm_name, namespace=agent_ns, labels=WEB_FETCH_PROXY_LABELS),
-        data={"allowlist.json": json.dumps(sorted(set(allowlist or [])))})
-    if not _apply(core.create_namespaced_config_map, core.replace_namespaced_config_map,
-                  cm_name, agent_ns, cm, logger, "web-fetch-proxy ConfigMap"):
-        return
-    env = [c.V1EnvVar(name="PORT", value=str(WEB_FETCH_PROXY_PORT)),
-           c.V1EnvVar(name="ALLOWLIST_PATH", value="/etc/web-fetch-proxy/allowlist.json")]
-    for key, value in (("HTTP_PROXY", WEB_FETCH_PROXY_HTTP_PROXY),
-                       ("HTTPS_PROXY", WEB_FETCH_PROXY_HTTPS_PROXY),
-                       ("NO_PROXY", WEB_FETCH_PROXY_NO_PROXY)):
-        if value:
-            env += [c.V1EnvVar(name=key, value=value), c.V1EnvVar(name=key.lower(), value=value)]
-    pod_spec = _proxy_pod_spec("web_fetch_proxy.py", cm_name, "/etc/web-fetch-proxy", env,
-                               [WEB_FETCH_PROXY_PORT])
-    # The allowlist is re-read per request, so its edits never roll the pod.
-    _apply_proxy_workload(agent_ns, WEB_FETCH_PROXY_NAME, WEB_FETCH_PROXY_LABELS, "static",
-                          pod_spec, [WEB_FETCH_PROXY_PORT], logger)
-    _apply_web_fetch_proxy_egress(agent_ns, logger)
-
-
 def _resolver_ip_blocks():
     """Link-local/loopback nameservers (e.g. nodelocaldns), which no podSelector matches."""
     import ipaddress
@@ -1200,13 +1151,6 @@ _NON_PUBLIC_V4 = ["10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16"
                   "192.168.0.0/16"]
 
 
-def _corporate_proxy_ports():
-    """Ports of the configured corporate proxies; their names may resolve to rotating addresses."""
-    from urllib.parse import urlsplit
-    return sorted({urlsplit(raw if "://" in raw else f"http://{raw}").port or 80
-                   for raw in (WEB_FETCH_PROXY_HTTP_PROXY, WEB_FETCH_PROXY_HTTPS_PROXY) if raw})
-
-
 def _put_network_policy(ns, name, spec, logger, labels=None):
     net = kubernetes.client.NetworkingV1Api()
     policy = kubernetes.client.V1NetworkPolicy(
@@ -1214,26 +1158,6 @@ def _put_network_policy(ns, name, spec, logger, labels=None):
         spec=spec)
     return _apply(net.create_namespaced_network_policy, net.replace_namespaced_network_policy,
                   name, ns, policy, logger, f"NetworkPolicy {name}")
-
-
-def _apply_web_fetch_proxy_egress(agent_ns, logger):
-    """Internet egress for the web_fetch proxy pod alone: the corporate proxy, else public HTTP(S)."""
-    if not NETWORK_POLICY_ENABLED:
-        return
-    c = kubernetes.client
-    proxy_ports = _corporate_proxy_ports()
-    if proxy_ports:
-        # This pod dials only its configured proxy, so the port is the boundary.
-        rule = c.V1NetworkPolicyEgressRule(
-            to=[c.V1NetworkPolicyPeer(ip_block=c.V1IPBlock(cidr="0.0.0.0/0"))],
-            ports=[c.V1NetworkPolicyPort(protocol="TCP", port=p) for p in proxy_ports])
-    else:
-        rule = c.V1NetworkPolicyEgressRule(
-            to=[c.V1NetworkPolicyPeer(ip_block=c.V1IPBlock(cidr="0.0.0.0/0", _except=_NON_PUBLIC_V4))],
-            ports=[c.V1NetworkPolicyPort(protocol="TCP", port=p) for p in (80, 443)])
-    _put_network_policy(agent_ns, f"{WEB_FETCH_PROXY_NAME}-egress", c.V1NetworkPolicySpec(
-        pod_selector=c.V1LabelSelector(match_labels=WEB_FETCH_PROXY_LABELS),
-        policy_types=["Egress"], egress=[_dns_egress_rule(), rule]), logger, WEB_FETCH_PROXY_LABELS)
 
 
 def _ns_peers_and_ports(entry):
@@ -1276,10 +1200,6 @@ def _apply_network_policy(agent_ns, logger):
         return
     c = kubernetes.client
     egress = [_dns_egress_rule()]
-    if WEB_FETCH_PROXY_ENABLED:
-        egress.append(c.V1NetworkPolicyEgressRule(
-            to=[c.V1NetworkPolicyPeer(pod_selector=c.V1LabelSelector(match_labels=WEB_FETCH_PROXY_LABELS))],
-            ports=_local_ports(WEB_FETCH_PROXY_PORT)))
     egress.append(c.V1NetworkPolicyEgressRule(
         to=[c.V1NetworkPolicyPeer(pod_selector=c.V1LabelSelector(match_labels=IDENTITY_PROXY_LABELS))],
         ports=_local_ports(IDENTITY_PROXY_PORT_BASE, IDENTITY_PROXY_PORT_BASE + IDENTITY_PROXY_PORT_SPAN - 1)))
@@ -1328,19 +1248,6 @@ def _owner_agent_count(owner):
         group=API_GROUP, version=API_VERSION, plural=AGENT_PLURAL)
     return sum(1 for o in objs.get("items", [])
                if o.get("spec", {}).get("owner", {}).get("principal") == owner)
-
-
-def _create_gateway_secret(agent_name, agent_ns, logger):
-    """Random gateway token; never re-minted, the running pod already holds it."""
-    secret = kubernetes.client.V1Secret(
-        metadata=kubernetes.client.V1ObjectMeta(name=f"{agent_name}-gateway-token", namespace=agent_ns),
-        string_data={"token": secrets.token_hex(24)})
-    try:
-        kubernetes.client.CoreV1Api().create_namespaced_secret(agent_ns, secret)
-        logger.info(f"Created gateway secret for '{agent_name}'")
-    except kubernetes.client.ApiException as e:
-        if e.status != 409:
-            raise
 
 
 def _delete_secret(name, ns):
@@ -1562,7 +1469,7 @@ def _reconcile_proxy_images(agent_name, spec, logger):
     """Move a suspended agent's proxies to the current image; nothing else changes."""
     agent_ns = _agent_ns(agent_name, spec)
     apps = kubernetes.client.AppsV1Api()
-    for name in (IDENTITY_PROXY_NAME, WEB_FETCH_PROXY_NAME):
+    for name in (IDENTITY_PROXY_NAME,):
         try:
             dep = apps.read_namespaced_deployment(name, agent_ns)
         except kubernetes.client.ApiException:

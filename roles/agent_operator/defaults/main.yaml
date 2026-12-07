@@ -49,9 +49,6 @@ claw_embedding_dim: 768
 # Gateway route, which an embedding model deployed for LiteLLM lacks.
 claw_embedding_base_url: "{{ claw_model_server_url | replace('{model}', claw_embedding_model) }}"
 
-# Per-agent web_fetch proxy enforcing spec.webFetchAllowlist; egress uses the platform proxy.
-claw_web_fetch_proxy_enabled: true
-
 # The console and each agent's dashboard: https://<claw_console_hostname>[/gw/<owner ns>/<agent>/].
 claw_console_hostname: "agents.{{ base_domain_name | default('example.com') }}"
 claw_console_enabled: true
@@ -61,14 +58,11 @@ claw_console_oidc_secret: "agent-console-oidc"
 # An open dashboard is closed after this long and reconnects through the access check,
 # so a revoked or expired user loses it within this time.
 claw_dashboard_session: "5m"
-# Addresses the agent gateway trusts to name the user: the platform gateway's pods.
-claw_gateway_trusted_proxies: "{{ kubernetes_cluster_cidr | default('10.233.64.0/18') }}"
 
 claw_auto_suspend_idle_minutes: 240
 claw_max_agents_per_owner: 0
-# openshell agent runtime (spec.runtime: openshell): OpenClaw in an OpenShell sandbox in the agent
-# namespace. Needs the openshell component; its names are read from there when it is configured.
-claw_openshell_enabled: "{{ openshell_enabled | default(false) | bool }}"
+# Every agent runs in an OpenShell sandbox in its agent namespace, its harness (spec.runtime,
+# openclaw today) inside. The openshell component's names are read from there when it is configured.
 claw_openshell_namespace: "{{ openshell_namespace | default('openshell-system') }}"
 claw_openshell_release_name: "{{ openshell_release_name | default('openshell') }}"
 claw_openshell_workspace_label: "{{ openshell_operator_namespace_label | default('openshell.ai/workspace=eat') }}"
@@ -79,11 +73,11 @@ claw_openshell_ca_configmap: "openshell-gateway-ca"
 # The provider profile's endpoint (LiteLLM): the only model host a sandbox gets the key for.
 claw_openshell_model_base_url: >-
   http://{{ openshell_genai_service_host | default('litellm.' ~ (litellm_namespace | default('litellm')) ~ '.svc.cluster.local') }}:{{ openshell_genai_service_port | default(4000) }}/v1
-# openshell agents may also use the Envoy AI Gateway (claw_model_base_url) directly, without LiteLLM's
+# Agents may also use the Envoy AI Gateway (claw_model_base_url) directly, without LiteLLM's
 # budgets and content-safety guardrail; false leaves them on the GenAI Gateway (LiteLLM) only.
 # Without LiteLLM, the AI Gateway is the only gateway, whatever this says.
 claw_openshell_ai_gateway_enabled: true
-# The gateways the console offers openshell agents, and the models it never lists (not for chat).
+# The gateways the console offers agents, and the models it never lists (not for chat).
 # claw_litellm_present is found at install: without LiteLLM, the AI Gateway alone.
 claw_model_gateways: >-
   {{ ([{'name': claw_openshell_provider_name, 'label': 'GenAI Gateway (LiteLLM)',
@@ -92,7 +86,7 @@ claw_model_gateways: >-
      + ([{'name': 'ai-gateway', 'label': 'AI Gateway (Envoy)', 'url': claw_model_base_url, 'kind': 'openai'}]
         if (claw_openshell_ai_gateway_enabled | bool or not claw_litellm_present | default(true) | bool) else []) }}
 claw_model_list_exclude: "{{ [claw_embedding_model, guardrail_model | default('qwen3guard')] }}"
-# A LiteLLM key per openshell agent, owned by its user, so model usage is tracked per agent and
+# A LiteLLM key per agent, owned by its user, so model usage is tracked per agent and
 # per user; false keeps one shared key. The operator gets a key that may only manage users and
 # keys (not call models), owned by LiteLLM user claw_litellm_admin_user (proxy_admin).
 claw_openshell_agent_keys: true

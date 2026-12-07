@@ -1,6 +1,6 @@
 // Copyright (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
-// The model gateways an openshell agent may use, and the chat models each one serves, read live
+// The model gateways an agent may use, and the chat models each one serves, read live
 // so a model registered in LiteLLM (or routed by the AI Gateway) shows up without a restart.
 
 export interface GatewayModel { id: string; contextWindow?: number }
@@ -122,7 +122,7 @@ export async function listGateways(fetchImpl: Fetch = fetch as unknown as Fetch,
   return gateways;
 }
 
-/** Why an openshell agent may not use this model, or undefined. No provider means the first LiteLLM
+/** Why an agent may not use this model, or undefined. No provider means the first LiteLLM
  *  gateway and no id the cluster default, as the operator does. A gateway that did not answer is
  *  not checked: the operator still caps the size at what the model serves. */
 export function gatewayModelProblem(model: { provider?: string; id?: string; contextWindow?: number },

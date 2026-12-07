@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-# OpenClaw for the openshell agent runtime: the pinned upstream OpenClaw image, plus pip and
+# The openclaw harness's sandbox image: the pinned upstream OpenClaw image, plus pip and
 # venv. The agent runs and tests code in this pod, so it builds a venv under /sandbox and
 # installs dependencies there; which index it may reach is the sandbox policy's decision, not
 # the image's. The OpenShell runtime and supervisor are side-loaded by OpenShell, so nothing

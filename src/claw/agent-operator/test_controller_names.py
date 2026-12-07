@@ -48,6 +48,8 @@ class DerivedNamesTest(unittest.TestCase):
 
 
 class _Adapter:
+    harnesses = {"openclaw": object()}
+
     def create(self, ctx):
         raise AssertionError("reconcile continued past a guard")
 
@@ -56,10 +58,8 @@ class ReconcileGuardTest(unittest.TestCase):
     """Guards run before anything touches the cluster, so these run offline."""
 
     def setUp(self):
-        self.saved = dict(C.ADAPTERS)
-        C.ADAPTERS.clear()
-        C.ADAPTERS["claw"] = _Adapter()
-        self.addCleanup(lambda: (C.ADAPTERS.clear(), C.ADAPTERS.update(self.saved)))
+        self.addCleanup(setattr, C, "ADAPTER", C.ADAPTER)
+        C.ADAPTER = _Adapter()
 
     def _reconcile(self, name, username, namespace=None):
         patch, logger = Patch(), Logger()

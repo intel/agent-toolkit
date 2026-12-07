@@ -1,7 +1,7 @@
 # Copyright (C) 2025-2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""openshell runtime: a harness (OpenClaw today) in an NVIDIA OpenShell sandbox, in the agent's
-own namespace.
+"""The agent runtime: the agent's harness (spec.runtime; OpenClaw today) in an NVIDIA OpenShell
+sandbox, in the agent's own namespace.
 
 The agent namespace is also the agent's OpenShell workspace (operator workspace mode), so
 the sandbox's workload and supervisor pods live beside its identity proxy. The agent process
@@ -20,10 +20,21 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-import claw_adapter
 import harness as harnesses
 
-# What the claw runtime gives OpenClaw (the OpenClaw operator's defaults).
+IDENTITY_PROXY_SERVICE = "identity-proxy"
+# The agent's own GitHub PAT: header the GitHub MCP server reads, file the identity proxy reads.
+GITHUB_TOKEN_HEADER = "X-Agent-Github-Token"
+GITHUB_TOKEN_CRED_FILE = "github_token"
+NO_KEY = harnesses.NO_KEY
+# OpenClaw's system prompt alone is about 19,500 tokens a turn, so a smaller context cannot hold
+# a conversation. With no size known, assume this rather than OpenClaw's 200000, which outgrows
+# most self-hosted models and fails once a conversation is longer than the model's limit.
+MIN_CONTEXT_WINDOW = 32768
+FALLBACK_CONTEXT_WINDOW = 32768
+# Workspace keys are relative paths of plain segments.
+_WORKSPACE_PATH_RE = re.compile(r"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$")
+# What a sandbox gets unless OPENSHELL_SANDBOX_RESOURCES says otherwise.
 DEFAULT_RESOURCES = {"requests": {"cpu": "500m", "memory": "1Gi"}, "limits": {"cpu": "2", "memory": "4Gi"}}
 # The exposed service, part of every agent's route hostname (service_host), whatever its harness.
 SERVICE_NAME = "openclaw"
@@ -57,14 +68,41 @@ _MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 # (/key/generate) and read them in plain text.
 AGENT_KEY_ROUTES = ["/v1/chat/completions", "/chat/completions", "/v1/completions", "/completions",
                     "/v1/responses", "/responses", "/v1/embeddings", "/embeddings", "/v1/models", "/models"]
-NO_KEY = claw_adapter.NO_KEY
 # Code runs with OpenClaw's own exec in the sandboxed pod, so the sandbox MCP is not wired.
 EXCLUDED_SKILLS = {"sandbox"}
 
+def _bool(value, default):
+    if value in (None, ""):
+        return default
+    return str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _int(value, default):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def config_from_env(env=None):
-    """Adapter configuration, from the operator container's environment."""
+    """Runtime configuration, from the operator container's environment."""
     env = os.environ if env is None else env
-    cfg = claw_adapter.config_from_env(env)
+    cfg = {
+        "agentTimeoutSeconds": _int(env.get("AGENT_TIMEOUT_SECONDS"), 900),
+        "model": {
+            "provider": env.get("MODEL_PROVIDER", "ai-gateway"),
+            "id": env.get("MODEL_ID", ""),
+            "name": env.get("MODEL_NAME", ""),
+            "baseUrl": env.get("MODEL_BASE_URL", ""),
+            "allowPrivateNetwork": _bool(env.get("MODEL_ALLOW_PRIVATE_NETWORK"), True),
+            "contextWindow": _int(env.get("MODEL_CONTEXT_WINDOW"), 0),
+        },
+        # The harness's built-in memory search; empty leaves it off.
+        "embeddingBaseUrl": env.get("EMBEDDING_BASE_URL", ""),
+        "embeddingModel": env.get("EMBEDDING_MODEL", "BAAI/bge-base-en-v1.5"),
+        "controlUiAllowedOrigins": [
+            o.strip() for o in env.get("CONTROL_UI_ALLOWED_ORIGINS", "").split(",") if o.strip()],
+    }
     cfg["openshell"] = {
         "endpoint": env.get("OPENSHELL_ENDPOINT", "openshell.openshell-system.svc.cluster.local:8080"),
         # ca.crt, tls.crt and tls.key of the gateway's client certificate (openshell-client-tls).
@@ -87,10 +125,10 @@ def config_from_env(env=None):
         "litellmAdminKey": env.get("LITELLM_ADMIN_KEY", ""),
         # Optional limits per agent key and per user (tokens and requests per minute; 0 = none).
         # LiteLLM counts tokens without model prices; its dollar budgets need prices set.
-        "agentTpmLimit": claw_adapter._int(env.get("OPENSHELL_AGENT_TPM_LIMIT"), 0),
-        "agentRpmLimit": claw_adapter._int(env.get("OPENSHELL_AGENT_RPM_LIMIT"), 0),
-        "userTpmLimit": claw_adapter._int(env.get("OPENSHELL_USER_TPM_LIMIT"), 0),
-        "userRpmLimit": claw_adapter._int(env.get("OPENSHELL_USER_RPM_LIMIT"), 0),
+        "agentTpmLimit": _int(env.get("OPENSHELL_AGENT_TPM_LIMIT"), 0),
+        "agentRpmLimit": _int(env.get("OPENSHELL_AGENT_RPM_LIMIT"), 0),
+        "userTpmLimit": _int(env.get("OPENSHELL_USER_TPM_LIMIT"), 0),
+        "userRpmLimit": _int(env.get("OPENSHELL_USER_RPM_LIMIT"), 0),
         # The GenAI Gateway (LiteLLM): the provider profile's endpoint, the only model host the
         # supervisor injects a key for. Empty: no LiteLLM, so agents use the AI Gateway only.
         "modelBaseUrl": env.get("OPENSHELL_MODEL_BASE_URL", ""),
@@ -100,8 +138,8 @@ def config_from_env(env=None):
         # at /<namespace>/<name>, also through the AI Gateway. Its /models gives the served size.
         "modelServerUrl": env.get("OPENSHELL_MODEL_SERVER_URL", ""),
         "serviceDomain": env.get("OPENSHELL_SERVICE_DOMAIN", "openshell.localhost"),
-        "pypi": claw_adapter._bool(env.get("OPENSHELL_PYPI_ENABLED"), True),
-        # The OpenClaw container's requests and limits. Unset, it gets the namespace default
+        "pypi": _bool(env.get("OPENSHELL_PYPI_ENABLED"), True),
+        # The sandbox container's requests and limits. Unset, it gets the namespace default
         # (1Gi), which OpenClaw 2026.10 goes past right after it starts.
         "resources": _json(env.get("OPENSHELL_SANDBOX_RESOURCES"), DEFAULT_RESOURCES),
     }
@@ -146,7 +184,7 @@ def _web_hosts(allowlist, logger):
     for entry in allowlist or []:
         domain = str(entry).strip().lower()
         if domain == "*":
-            logger.warning("webFetchAllowlist '*' is not supported by the openshell runtime; list domains")
+            logger.warning("webFetchAllowlist '*' is not supported by the sandbox policy; list domains")
             continue
         if domain:
             hosts.append(domain)
@@ -163,13 +201,22 @@ def _url_endpoint(url):
     return _endpoint(u.hostname, u.port or (443 if u.scheme == "https" else 80))
 
 
-class OpenShellAdapter(claw_adapter.ClawAdapter):
-    """Same model, tool and identity wiring as the claw runtime; a different workload."""
+class OpenShellAdapter:
+    """Every agent's runtime; what runs inside its sandbox is the harness spec.runtime names."""
 
-    def __init__(self, core, config, client_factory=None, litellm=None, fetch_json=None, harness=None):
-        super().__init__(core, config)
-        self.harness = harness or harnesses.OpenClawHarness()
+    def __init__(self, core, config, client_factory=None, litellm=None, fetch_json=None):
+        self.core = core
+        self.k8s = core.k8s
+        self.cfg = config
+        model = config["model"]
+        self.model_provider = model["provider"]
+        self.model_id = model["id"]
+        self.model_name = model["name"] or model["id"]
+        self.model_base_url = model["baseUrl"]
+        self.identity_proxy_port_base = int(core.identity_proxy_port_base)
+        self.identity_proxy_port_span = int(core.identity_proxy_port_span)
         self.os_cfg = config["openshell"]
+        self.harnesses = harnesses.from_config(self.os_cfg)
         self._litellm_call = litellm or self._litellm_http
         self._fetch_json = fetch_json or self._get_json
         self._sizes = {}  # model: (looked up at, served context size or None)
@@ -178,6 +225,10 @@ class OpenShellAdapter(claw_adapter.ClawAdapter):
         self.mesh_ambient = bool(getattr(core, "mesh_ambient", False))
         self._client_factory = client_factory or self._connect
         self._client = None
+
+    def harness(self, ctx):
+        """The agent's harness; the controller refuses a spec.runtime this cluster lacks."""
+        return self.harnesses[ctx.runtime]
 
     # ── Gateway connection ───────────────────────────────────────────────────
     def _connect(self):
@@ -235,8 +286,8 @@ class OpenShellAdapter(claw_adapter.ClawAdapter):
         self.core.apply_identity_proxy(ctx.name, ctx.namespace, routes, ctx.logger,
                                        tool_credentials=self._tool_credentials(ctx))
         self.update_policy(ctx)
-        self._write(ctx, self.harness.config_path, self._config_json(ctx))
-        self._exec(ctx, self.harness.restart)
+        self._write(ctx, self.harness(ctx).config_path, self._config_json(ctx))
+        self._exec(ctx, self.harness(ctx).restart)
 
     def seed(self, ctx, files):
         """Write the spec.workspace files whose content changed; the workspace survives restarts."""
@@ -255,19 +306,19 @@ class OpenShellAdapter(claw_adapter.ClawAdapter):
             self.update_policy(ctx)
             if not self.ready(ctx):
                 return  # stopped or starting: an update or the next restart catches up
-            image = sandbox.spec.template.image
-            if image and image != self.os_cfg["image"]:
+            image, want = sandbox.spec.template.image, self.harness(ctx).image
+            if image and image != want:
                 # A sandbox keeps the image it was made with, and an older harness may refuse
                 # this operator's config, so it keeps its own. Recreating the agent upgrades it.
-                ctx.logger.info(f"'{ctx.name}' runs {image}, not {self.os_cfg['image']}: "
+                ctx.logger.info(f"'{ctx.name}' runs {image}, not {want}: "
                                 "its config is left as is; recreate the agent to upgrade it")
                 return
             config = self._config_json(ctx)
-            path = self.harness.config_path
+            path = self.harness(ctx).config_path
             if self._exec(ctx, ["cat", path]).stdout.strip() == config.strip():
                 return
             self._write(ctx, path, config)
-            self._exec(ctx, self.harness.restart)
+            self._exec(ctx, self.harness(ctx).restart)
             ctx.logger.info(f"Rewrote the OpenClaw config of '{ctx.name}' and restarted it")
         except Exception as e:
             ctx.logger.warning(f"Could not bring '{ctx.name}' up to date (continuing): {e}")
@@ -582,11 +633,46 @@ class OpenShellAdapter(claw_adapter.ClawAdapter):
             ctx.logger.warning(f"Could not limit LiteLLM key '{ctx.namespace}' to model routes: {e}")
 
     # ── Sandbox ──────────────────────────────────────────────────────────────
+    @staticmethod
+    def _tool_credentials(ctx):
+        """{file: value} for the identity proxy's Secret; empty clears a revoked PAT."""
+        return {GITHUB_TOKEN_CRED_FILE: ctx.github_token} if ctx.github_token else {}
+
     def _mcp_wiring(self, ctx):
-        servers, routes = super()._mcp_wiring(ctx)
+        """(servers for the harness config, routes for the identity proxy), from one pass so they agree."""
+        servers = {t["name"]: {"url": t["url"], "transport": "sse"}
+                   for t in ctx.custom_tools if t.get("name") and t.get("url")}
+        # {skill: entry} of Registered Tools; each entry's aliases are already conflict-free.
+        registry = self.core.tools()
+        requested = set(ctx.skills or [])
+        requested |= {s for s, e in registry.items()
+                      if e.get("alwaysOn") or requested & set(e.get("aliases") or [])}
+        identity_scopes = {}
+        for skill in sorted(requested & set(registry)):
+            entry = registry[skill]
+            if entry.get("requiresIdentity"):
+                identity_scopes[skill] = f"mcp-{skill}"
+            servers[skill] = {"url": entry["url"], "transport": entry.get("transport", "sse")}
+        # Ports follow sorted skill names, so an unchanged skill set never rolls the proxy.
+        routes = {}
+        for i, skill in enumerate(sorted(identity_scopes)):
+            if i >= self.identity_proxy_port_span:
+                ctx.logger.warning(f"agent '{ctx.name}': {len(identity_scopes)} identity tools exceeds "
+                                   f"the proxy port span {self.identity_proxy_port_span}; '{skill}' omitted")
+                servers.pop(skill)
+                continue
+            port = self.identity_proxy_port_base + i
+            upstream = urllib.parse.urlsplit(servers[skill]["url"])
+            routes[port] = {"url": servers[skill]["url"], "scope": identity_scopes[skill]}
+            if skill == "github" and ctx.github_token:
+                routes[port]["credHeaders"] = {GITHUB_TOKEN_HEADER: GITHUB_TOKEN_CRED_FILE}
+            servers[skill]["url"] = urllib.parse.urlunsplit((
+                "http", f"{IDENTITY_PROXY_SERVICE}.{ctx.namespace}.svc.cluster.local:{port}",
+                upstream.path, upstream.query, ""))
+        # Dropped after the ports are given out, so an excluded skill moves no other tool's port.
         for skill in EXCLUDED_SKILLS & set(servers):
             servers.pop(skill)
-            routes = {p: r for p, r in routes.items() if not r["scope"].endswith(f"-{skill}")}
+            routes = {p: r for p, r in routes.items() if r["scope"] != f"mcp-{skill}"}
         return servers, routes
 
     def model_gateway(self, ctx):
@@ -600,23 +686,53 @@ class OpenShellAdapter(claw_adapter.ClawAdapter):
         return self.os_cfg["providerName"], self.os_cfg["modelBaseUrl"] or self.model_base_url, "${OPENAI_API_KEY}"
 
     def _model_vars(self, ctx):
-        """The model fields, with the provider named after the gateway it really uses."""
-        model = super()._model_vars(ctx)
+        """spec.model over the cluster default, field by field, with the provider named after the
+        gateway it really uses."""
+        m = ctx.model or {}
+        model_id = m.get("id") or self.model_id
         provider, base_url, _ = self.model_gateway(ctx)
-        model.update(model_provider=provider, model_ref=f"{provider}/{model['model_id']}", model_base_url=base_url)
-        return model
+        return {
+            "model_ref": f"{provider}/{model_id}",
+            "model_provider": provider,
+            "model_id": model_id,
+            "model_name": m.get("name") or m.get("id") or self.model_name,
+            "model_base_url": base_url,
+            "context_window": self._context_window(ctx, model_id, m),
+        }
+
+    def _context_window(self, ctx, model_id, m):
+        """The size the harness plans for: never more than the model serves, never left to a
+        harness default that outgrows it.
+
+        The agent's own size if given (the console sets it from the gateway's list), else the
+        cluster setting for the cluster's own model, else what the model serves, else a
+        conservative fallback. Notes go to ctx.model_notes for the agent's ModelContext condition."""
+        notes = []
+        served = self.served_context(model_id)
+        default = self.cfg["model"]["contextWindow"] if model_id == self.model_id and not m.get("baseUrl") else 0
+        size = int(m.get("contextWindow") or 0) or default or served or 0
+        if not size:
+            size = FALLBACK_CONTEXT_WINDOW
+            notes.append(f"the context size of '{model_id}' is unknown; assumed {size}")
+        elif served and size > served:
+            notes.append(f"{size} is more than '{model_id}' serves; capped at {served}")
+            size = served
+        if size < MIN_CONTEXT_WINDOW:
+            notes.append(f"{size} tokens is under the {MIN_CONTEXT_WINDOW} an agent needs; long conversations will fail")
+        ctx.context_window, ctx.model_notes = size, notes
+        return size
 
     def _config_json(self, ctx):
-        return self.harness.config(self, ctx)
+        return self.harness(ctx).config(self, ctx)
 
     def _policy(self, ctx, routes):
         """Default deny, plus exactly what this agent needs. The provider adds the model endpoint."""
         from google.protobuf import json_format  # noqa: PLC0415
         from openshell._proto import sandbox_pb2  # noqa: PLC0415
-        node = [{"path": b} for b in self.harness.binaries]
+        node = [{"path": b} for b in self.harness(ctx).binaries]
         rules = {}
         if routes:
-            proxy = f"{claw_adapter.IDENTITY_PROXY_SERVICE}.{ctx.namespace}.svc.cluster.local"
+            proxy = f"{IDENTITY_PROXY_SERVICE}.{ctx.namespace}.svc.cluster.local"
             rules["identity_proxy"] = {"name": "agent-identity-proxy", "binaries": node, "endpoints": [
                 _endpoint(proxy, port, "rest") for port in sorted(routes)]}
         direct = [_url_endpoint(t["url"]) for t in ctx.custom_tools or [] if t.get("url")]
@@ -646,8 +762,9 @@ class OpenShellAdapter(claw_adapter.ClawAdapter):
         }, sandbox_pb2.SandboxPolicy())
 
     def _create_sandbox(self, ctx):
-        if not self.os_cfg["image"]:
-            raise ValueError("OPENSHELL_SANDBOX_IMAGE is not set")
+        harness = self.harness(ctx)
+        if not harness.image:
+            raise ValueError(f"no sandbox image is set for the {harness.name} harness")
         from google.protobuf import struct_pb2  # noqa: PLC0415
         from openshell.sandbox import ServiceExposure  # noqa: PLC0415
         pb, _ = self._pb()
@@ -657,18 +774,18 @@ class OpenShellAdapter(claw_adapter.ClawAdapter):
         resources = struct_pb2.Struct()
         resources.update(self.os_cfg["resources"])  # fixed at creation, like the image
         spec = pb.SandboxSpec(
-            template=pb.SandboxTemplate(image=self.os_cfg["image"], annotations=annotations,
+            template=pb.SandboxTemplate(image=harness.image, annotations=annotations,
                                         resources=resources),
             policy=self._policy(ctx, routes),
             providers=[self.os_cfg["providerName"]] if self.genai else [],
             environment={"HOME": "/sandbox", "TMPDIR": "/tmp",  # nosec B108: sandbox-local tmp
-                         **self.harness.environment(config)},
-            command=self.harness.command,
+                         **harness.environment(config)},
+            command=harness.command,
             restart_policy=pb.SANDBOX_RESTART_POLICY_ALWAYS)
         self.client.create(
             workspace=ctx.namespace, name=ctx.name, spec=spec,
             labels={"intel-stack.io/agent": ctx.name, "intel-stack.io/owner": ctx.owner.replace("@", "_at_")},
-            service_exposures=[ServiceExposure(service=SERVICE_NAME, target_port=self.harness.port)])
+            service_exposures=[ServiceExposure(service=SERVICE_NAME, target_port=harness.port)])
         ctx.logger.info(f"Created OpenShell sandbox '{ctx.name}' in workspace '{ctx.namespace}'")
 
     # ── Files ────────────────────────────────────────────────────────────────
@@ -689,13 +806,13 @@ class OpenShellAdapter(claw_adapter.ClawAdapter):
         seeded = []
         for rel, content in files.items():
             rel = str(rel).strip("/")
-            if not claw_adapter._WORKSPACE_PATH_RE.match(rel) or ".." in rel.split("/"):
+            if not _WORKSPACE_PATH_RE.match(rel) or ".." in rel.split("/"):
                 ctx.logger.warning(f"Skipping unsafe workspace path '{rel}'")
                 continue
             content = content or ""
             data = base64.b64decode(content[len("base64:"):]) if content.startswith("base64:") else content.encode()
             try:
-                self._write(ctx, f"{self.harness.workspace}/{rel}", data)
+                self._write(ctx, f"{self.harness(ctx).workspace}/{rel}", data)
                 seeded.append(rel)
             except Exception as e:
                 ctx.logger.warning(f"Could not seed '{rel}' for '{ctx.name}': {e}")
