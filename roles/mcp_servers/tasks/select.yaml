@@ -1,7 +1,7 @@
 ---
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-# The servers whose prerequisites are installed (e.g. the sandbox server needs agent-sandbox).
+# The servers whose prerequisites are installed (requires_crd: a CRD the server needs).
 
 - name: "mcp_servers | Look up the prerequisite CRDs"
   kubernetes.core.k8s_info:

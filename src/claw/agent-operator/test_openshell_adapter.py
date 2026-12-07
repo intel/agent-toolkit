@@ -16,8 +16,6 @@ from harness import OpenClawHarness as OC
 TOOLS = {
     "memory": {"url": "http://mcp-memory-server.agent-operator-system.svc.cluster.local:8000/sse",
                "requiresIdentity": True, "alwaysOn": True, "aliases": []},
-    "sandbox": {"url": "http://mcp-sandbox-server.agent-sandbox-system.svc.cluster.local:8000/sse",
-                "requiresIdentity": True, "alwaysOn": False, "aliases": ["shell"]},
     "github": {"url": "http://mcp-github-server.agent-operator-system.svc.cluster.local:8000/sse",
                "requiresIdentity": True, "alwaysOn": False, "aliases": []},
 }
@@ -190,11 +188,10 @@ def _rules(a, ctx):
 
 
 class PolicyTest(unittest.TestCase):
-    def test_identity_proxy_ports_are_the_only_mcp_endpoints_and_sandbox_mcp_is_dropped(self):
+    def test_identity_proxy_ports_are_the_only_mcp_endpoints(self):
         a, *_ = _adapter()
         ctx = _ctx()
         servers, routes = a._mcp_wiring(ctx)
-        self.assertNotIn("sandbox", servers)  # code runs with exec in the sandboxed pod
         self.assertEqual({r["scope"] for r in routes.values()}, {"mcp-github", "mcp-memory"})
         proxy = _rules(a, ctx)["network_policies"]["identity_proxy"]
         self.assertEqual([e["port"] for e in proxy["endpoints"]], sorted(routes))
@@ -840,15 +837,6 @@ class WiringTest(unittest.TestCase):
 
     def test_ports_are_stable_across_reconciles(self):
         self.assertEqual(self._wiring(("github", "shell"))[2], self._wiring(("shell", "github"))[2])
-
-    def test_the_excluded_sandbox_tool_moves_no_other_tool_s_port(self):
-        tools = {**TOOLS, "web": {"url": "http://mcp-web.tools.svc:8000/sse", "requiresIdentity": True,
-                                  "alwaysOn": False, "aliases": []}}
-        _, _, with_shell = self._wiring(("shell", "web"), tools)
-        _, _, without = self._wiring(("web",), tools)
-        self.assertEqual({r["scope"]: p for p, r in with_shell.items()}["mcp-web"], 8903)  # after sandbox's 8902
-        self.assertNotIn("mcp-sandbox", {r["scope"] for r in with_shell.values()})
-        self.assertEqual({r["scope"]: p for p, r in without.items()}["mcp-web"], 8902)
 
     def test_span_overflow_omits_the_tool_instead_of_calling_it_unproxied(self):
         ctx, servers, routes = self._wiring(span=1)

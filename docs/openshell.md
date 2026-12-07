@@ -104,8 +104,8 @@ GenAI Gateway (LiteLLM, :4000)                   hosts allowed by the sandbox
 | CNI (e.g. Calico) | Enforces OpenShell's per-sandbox NetworkPolicies and the gateway NetworkPolicy | No |
 
 Not used by OpenShell: the Agent Sandbox router, `SandboxTemplate`, `WarmPool` and the
-`k8s-agent-sandbox` SDK. OpenShell creates `Sandbox` CRs directly, so both ways of running
-sandboxes coexist on the same controller. Fluent Bit does not collect OpenShell policy events
+`k8s-agent-sandbox` SDK. OpenShell creates `Sandbox` CRs directly; the platform itself no longer
+claims sandboxes any other way. Fluent Bit does not collect OpenShell policy events
 (see [Known Limitations](#known-limitations-016)).
 
 ### Added by OpenShell

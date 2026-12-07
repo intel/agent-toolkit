@@ -75,13 +75,8 @@ MEMORY_TIERS = ("claudemd", "project", "auto")
 # true renames a deleted agent's schema to deleted_<schema>_<ts> instead of dropping it.
 MEMORY_RETAIN_ON_DELETE = _env_bool("MEMORY_RETAIN_ON_DELETE")
 
-# Sandbox claims an agent leaves behind; labels must match mcp-sandbox-server's.
+# agent-sandbox's own namespace, which an agent's may not be.
 SANDBOX_NAMESPACE = os.environ.get("SANDBOX_NAMESPACE", "agent-sandbox-system")
-SANDBOX_CLAIM_GROUP, SANDBOX_CLAIM_VERSION, SANDBOX_CLAIM_PLURAL = (
-    "extensions.agents.x-k8s.io", "v1beta1", "sandboxclaims")
-SANDBOX_SESSION_LABEL = "intel-stack.io/sandbox-session"
-SANDBOX_OWNER_LABEL = "intel-stack.io/sandbox-owner"
-SANDBOX_OWNER_LABEL_VALUE = "mcp-sandbox-server"
 
 NETWORK_POLICY_ENABLED = _env_bool("NETWORK_POLICY_ENABLED")
 # [{namespace, ports, podSelector?}]; ports are destination pod ports (15008 for mesh pods).
@@ -137,12 +132,11 @@ KEYCLOAK_CLIENT_ID = os.environ.get("KEYCLOAK_CLIENT_ID", "")
 KEYCLOAK_CLIENT_SECRET = os.environ.get("KEYCLOAK_CLIENT_SECRET", "")
 # One audience per MCP server, assigned OPTIONAL so a token carries only the one requested.
 MCP_AUDIENCES = [a.strip() for a in os.environ.get(
-    "MCP_AUDIENCES", "mcp-memory,mcp-github,mcp-sandbox").split(",") if a.strip()]
+    "MCP_AUDIENCES", "mcp-memory,mcp-github").split(",") if a.strip()]
 # {scope: tools it covers}; DEFAULT scopes, withheld only when every covered tool is denied.
 PERMISSION_SCOPES = {
     "tools:memory.read": ["memory_read", "memory_list_tiers"],
     "tools:memory.write": ["memory_write"],
-    "tools:shell": ["execute_python", "execute_shell", "install_package", "reset_sandbox"],
     "tools:github.read": ["list_issues", "get_issue", "list_repo_tree",
                           "get_file_contents", "get_pull_request"],
     "tools:github.write": ["create_issue", "add_issue_comment", "create_branch",
@@ -473,7 +467,6 @@ def on_desired_state(new, old, status, spec, name, namespace, patch, logger, **_
     ctx = AgentContext(name, spec, logger)
     if new == "Suspended" and phase != "IdleSuspended":
         logger.info(f"Suspending agent '{name}'")
-        _reap_agent_sandboxes(name, spec, logger, "suspended")
         _get_adapter(spec).suspend(ctx)
         patch.status.update(phase="IdleSuspended", suspendedAt=_now(), suspendReason="manual")
     elif new == "Running" and phase != "Running":
@@ -555,7 +548,6 @@ def auto_idle_suspend(spec, status, name, namespace, patch, logger, **_):
     if idle_min < AUTO_SUSPEND_IDLE_MINUTES or not _managed(spec, namespace):
         return
     logger.info(f"Auto-suspending '{name}' (idle {idle_min:.0f}m >= {AUTO_SUSPEND_IDLE_MINUTES}m)")
-    _reap_agent_sandboxes(name, spec, logger, "auto-idle")
     try:
         _get_adapter(spec).suspend(AgentContext(name, spec, logger))
     except Exception as e:
@@ -653,8 +645,6 @@ def on_delete(spec, name, namespace, logger, **_):
             _get_adapter(spec).delete(AgentContext(name, spec, logger))
     except Exception as e:
         logger.warning(f"Backend delete for '{name}' failed (continuing): {e}")
-    # Sandboxes first: their label derives from the Keycloak client id.
-    _reap_agent_sandboxes(name, spec, logger, "agent-deleted")
     _delete_keycloak_client(name, logger, spec)
     _delete_gateway_route(name, spec, logger)
     for suffix in ("-keycloak-credentials", TOOL_CREDENTIALS_SECRET_SUFFIX):
@@ -1301,45 +1291,6 @@ def _reap_owner_namespace(ns, exclude, logger):
         return
     logger.info(f"Owner namespace '{ns}' is empty — reaping")
     _delete_namespace(ns, logger)
-
-
-# ── Code-execution sandboxes ─────────────────────────────────────────────────
-def _sandbox_session_hash(agent_name, spec):
-    """mcp-sandbox-server's session label: sha256 of the client id (the token's azp), 32 hex."""
-    return hashlib.sha256(_kc_client_id(agent_name, spec).encode()).hexdigest()[:32]
-
-
-def _reap_agent_sandboxes(name, spec, logger, reason):
-    """Delete the agent's SandboxClaims; quiet where agent-sandbox or the grant is absent."""
-    try:
-        selector = (f"{SANDBOX_OWNER_LABEL}={SANDBOX_OWNER_LABEL_VALUE},"
-                    f"{SANDBOX_SESSION_LABEL}={_sandbox_session_hash(name, spec)}")
-    except ValueError:
-        return 0
-    api = kubernetes.client.CustomObjectsApi()
-    kw = dict(group=SANDBOX_CLAIM_GROUP, version=SANDBOX_CLAIM_VERSION,
-              namespace=SANDBOX_NAMESPACE, plural=SANDBOX_CLAIM_PLURAL)
-    try:
-        claims = api.list_namespaced_custom_object(label_selector=selector, **kw).get("items", [])
-    except kubernetes.client.ApiException as e:
-        if e.status not in (403, 404):
-            logger.warning(f"Sandbox reap for '{name}': cannot list claims: {e}")
-        return 0
-    except Exception as e:
-        logger.warning(f"Sandbox reap for '{name}': cannot list claims: {e}")
-        return 0
-    reaped = 0
-    for claim_name in filter(None, ((c.get("metadata") or {}).get("name") for c in claims)):
-        try:
-            api.delete_namespaced_custom_object(name=claim_name, **kw)
-            reaped += 1
-            logger.info(f"Deleted sandbox claim '{claim_name}' for agent '{name}' ({reason})")
-        except kubernetes.client.ApiException as e:
-            if e.status != 404:
-                logger.warning(f"Could not delete sandbox claim '{claim_name}': {e}")
-        except Exception as e:
-            logger.warning(f"Could not delete sandbox claim '{claim_name}': {e}")
-    return reaped
 
 
 # ── Keycloak (per-agent identity) ────────────────────────────────────────────

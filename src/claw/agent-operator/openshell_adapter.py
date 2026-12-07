@@ -68,8 +68,6 @@ _MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 # (/key/generate) and read them in plain text.
 AGENT_KEY_ROUTES = ["/v1/chat/completions", "/chat/completions", "/v1/completions", "/completions",
                     "/v1/responses", "/responses", "/v1/embeddings", "/embeddings", "/v1/models", "/models"]
-# Code runs with OpenClaw's own exec in the sandboxed pod, so the sandbox MCP is not wired.
-EXCLUDED_SKILLS = {"sandbox"}
 
 def _bool(value, default):
     if value in (None, ""):
@@ -669,10 +667,6 @@ class OpenShellAdapter:
             servers[skill]["url"] = urllib.parse.urlunsplit((
                 "http", f"{IDENTITY_PROXY_SERVICE}.{ctx.namespace}.svc.cluster.local:{port}",
                 upstream.path, upstream.query, ""))
-        # Dropped after the ports are given out, so an excluded skill moves no other tool's port.
-        for skill in EXCLUDED_SKILLS & set(servers):
-            servers.pop(skill)
-            routes = {p: r for p, r in routes.items() if r["scope"] != f"mcp-{skill}"}
         return servers, routes
 
     def model_gateway(self, ctx):

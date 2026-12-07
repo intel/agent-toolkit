@@ -1,0 +1,32 @@
+---
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+# The sandbox MCP server, its agent-sandbox pool and the operator's claim grant, left by installs
+# before every agent ran in an OpenShell sandbox, which runs the agent's code itself. Removing
+# the release removes its Tool, and the operator unwires it from every agent.
+
+- name: "mcp_servers | Remove the old sandbox server"
+  kubernetes.core.helm:
+    name: mcp-sandbox-server
+    release_namespace: "{{ agent_operator_namespace }}"
+    state: absent
+    wait: true
+
+- name: "mcp_servers | Remove the old sandbox pool, token copy and claim grant"
+  kubernetes.core.k8s:
+    state: absent
+    api_version: "{{ item.api }}"
+    kind: "{{ item.kind }}"
+    name: "{{ item.name }}"
+    namespace: "{{ item.ns }}"
+  loop:
+    - {api: extensions.agents.x-k8s.io/v1beta1, kind: SandboxWarmPool, name: claw-agent-pool, ns: "{{ _sandbox_ns }}"}
+    - {api: extensions.agents.x-k8s.io/v1beta1, kind: SandboxTemplate, name: claw-sandbox-template, ns: "{{ _sandbox_ns }}"}
+    - {api: v1, kind: Secret, name: mcp-sandbox-router, ns: "{{ agent_operator_namespace }}"}
+    - {api: rbac.authorization.k8s.io/v1, kind: RoleBinding, name: agent-operator-sandbox-reaper, ns: "{{ _sandbox_ns }}"}
+    - {api: rbac.authorization.k8s.io/v1, kind: Role, name: agent-operator-sandbox-reaper, ns: "{{ _sandbox_ns }}"}
+  vars:
+    _sandbox_ns: "{{ agent_sandbox_namespace | default('agent-sandbox-system') }}"
+  loop_control:
+    label: "{{ item.kind }}/{{ item.name }}"
+  failed_when: false  # the agent-sandbox CRDs may be gone

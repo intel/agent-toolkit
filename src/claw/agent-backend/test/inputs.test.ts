@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { sanitizeWorkspace, normalizeWebFetchAllowlist } from "../lib/workspace.js";
-import { validateAgentNaming, agentNamespace, validateRuntime, HARNESSES } from "../lib/k8s.js";
+import { validateAgentNaming, agentNamespace, validateRuntime, HARNESSES, harnessOf } from "../lib/k8s.js";
 import { ownerNamespace } from "../lib/identity.js";
 import { parseIfMatch } from "../lib/http.js";
 import { crossSiteRefusal } from "../lib/security/context.js";
@@ -65,4 +65,6 @@ test("runtime: openclaw by default and the only harness; within 19 characters, o
   assert.throws(() => validateRuntime(undefined, "oss", "vkumar4", { apiKey: "k" }), (e: any) => /not supported/.test(e.message));
   // Another model the gateway serves is fine: same endpoint, same key.
   assert.equal(validateRuntime(undefined, "oss", "vkumar4", { id: "qwen3-4b" }), "openclaw");
+  // Agents made before harnesses: "openshell" ran OpenClaw and shows as openclaw; "claw" as itself.
+  assert.deepEqual([{}, { runtime: "openshell" }, { runtime: "claw" }].map(harnessOf), ["openclaw", "openclaw", "claw"]);
 });

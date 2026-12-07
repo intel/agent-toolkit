@@ -42,7 +42,7 @@ class _Recorder:
 
 class _TokenHandler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    assigned = ("mcp-memory", "mcp-sandbox")  # anything else is refused like Keycloak does
+    assigned = ("mcp-memory", "mcp-docs")  # anything else is refused like Keycloak does
 
     def log_message(self, *a):
         pass
@@ -240,7 +240,7 @@ class IdentityProxyTest(unittest.TestCase):
 class ScopeTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.p = _Proxy({"mem": {"scope": "mcp-memory"}, "sbx": {"scope": "mcp-sandbox"},
+        cls.p = _Proxy({"mem": {"scope": "mcp-memory"}, "sbx": {"scope": "mcp-docs"},
                         "gh": {"scope": "mcp-github"}})
 
     @classmethod
@@ -249,12 +249,12 @@ class ScopeTest(unittest.TestCase):
 
     def test_each_route_gets_its_own_scoped_token(self):
         self.assertEqual(self.p.post("mem", "s1")[2]["authorization"], "Bearer tok-mcp-memory")
-        self.assertEqual(self.p.post("sbx", "s2")[2]["authorization"], "Bearer tok-mcp-sandbox")
+        self.assertEqual(self.p.post("sbx", "s2")[2]["authorization"], "Bearer tok-mcp-docs")
 
     def test_the_scope_comes_from_the_port_not_the_request(self):
         req = urllib.request.Request(
-            f"http://127.0.0.1:{self.p.ports['mem']}/messages/?session_id=s3&scope=mcp-sandbox",
-            data=b'{"scope":"mcp-sandbox"}', headers={"Scope": "mcp-sandbox"})
+            f"http://127.0.0.1:{self.p.ports['mem']}/messages/?session_id=s3&scope=mcp-docs",
+            data=b'{"scope":"mcp-docs"}', headers={"Scope": "mcp-docs"})
         urllib.request.urlopen(req, timeout=10).read()
         self.assertEqual(self.p.rec.find("POST", "session_id=s3")[2]["authorization"], "Bearer tok-mcp-memory")
 

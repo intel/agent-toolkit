@@ -54,6 +54,9 @@ function CheckboxRow({ checked, onChange, disabled, title, children }: { checked
   );
 }
 
+// The harness when /api/me has not said which the cluster runs.
+const DEFAULT_HARNESS = "openclaw";
+
 export default function NewAgentPage() {
   const router = useRouter();
   const [name, setName] = useState("");
@@ -70,6 +73,10 @@ export default function NewAgentPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const me = useMe();
+  // The harness (spec.runtime) the agent's sandbox runs; the cluster's first one by default.
+  const harnesses = me?.runtimes.length ? me.runtimes : [DEFAULT_HARNESS];
+  const [picked, setPicked] = useState("");
+  const harness = harnesses.includes(picked) ? picked : harnesses[0];
   // The gateway and model the agent uses, from the picker.
   const [osModel, setOsModel] = useState<ModelChoice | undefined>(undefined);
   // The longest agent name its namespace leaves room for; the API still decides.
@@ -105,14 +112,14 @@ export default function NewAgentPage() {
     setError("");
     try {
       // The agent reaches models only through the cluster's gateways: a gateway and a model it
-      // serves, with the size the gateway reports; no URL or key. The API picks the harness.
+      // serves, with the size the gateway reports; no URL or key.
       const model = osModel;
       const res = await fetch("/api/agents", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // The API makes the signed-in user the owner.
         body: JSON.stringify({
-          name, skills,
+          name, skills, runtime: harness,
           ...(skills.includes(GITHUB_SKILL) && ghToken.trim() ? { githubToken: ghToken.trim() } : {}),
           ...(toolsDeny.length ? { toolsDeny } : {}),
           ...(webFetchAllowlist.length ? { webFetchAllowlist } : {}),
@@ -141,6 +148,23 @@ export default function NewAgentPage() {
       <form onSubmit={submit} className="space-y-4">
         <Card>
           <CardContent className="space-y-4 pt-4">
+            <Field
+              label="Harness"
+              hint={
+                "The agent program its OpenShell sandbox runs: every connection it opens is checked " +
+                "against the sandbox's policy, the model key never enters it, and code runs in the " +
+                "sandbox itself. Cannot be changed later."
+              }
+            >
+              <div className="flex flex-wrap gap-2">
+                {harnesses.map((h) => (
+                  <CheckboxRow key={h} checked={harness === h} onChange={() => setPicked(h)}>
+                    {h}
+                  </CheckboxRow>
+                ))}
+              </div>
+            </Field>
+
             <Field
               label="Name"
               htmlFor="name"

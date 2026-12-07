@@ -13,9 +13,8 @@
 - name: "mcp_servers | Select servers"
   ansible.builtin.include_tasks: select.yaml
 
-- name: "mcp_servers | Sandbox prerequisites"
-  ansible.builtin.include_tasks: sandbox.yaml
-  when: "'sandbox' in _mcp_selected | map(attribute='name')"
+- name: "mcp_servers | Remove what earlier installs left"
+  ansible.builtin.include_tasks: remove_sandbox.yaml
 
 # Same source hash as the operator build, so this only resolves the pinned digest.
 - name: "mcp_servers | Resolve the image"

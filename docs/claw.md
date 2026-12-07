@@ -25,7 +25,7 @@ output, follow [claw-e2e.md](claw-e2e.md).
 |---|---|---|
 | `openshell` | [NVIDIA OpenShell](openshell.md) on Agent Sandbox: the gateway that runs every agent's sandbox | `openshell-system` |
 | `agent_operator` | The `Agent` and `Tool` CRDs (`intel-stack.io/v1alpha1`) and the agent operator, which turns each `Agent` into an OpenClaw agent in an OpenShell sandbox | `agent-operator-system` |
-| `mcp_servers` | The MCP servers agents call, each registered as a `Tool`: `memory` (long-term memory on pgvector), `sandbox` (code execution on agent-sandbox, when installed) and `github` | `agent-operator-system` |
+| `mcp_servers` | The MCP servers agents call, each registered as a `Tool`: `memory` (long-term memory on pgvector) and `github` | `agent-operator-system` |
 | `agent_backend` | The REST API at `https://agents.<base_domain_name>/api`, the `AgentGrant` resource for sharing, realm roles and scopes, the sign-in for browsers, and an API client for scripts | `agent-operator-system` |
 | `agent_console` | The browser console at `https://agents.<base_domain_name>/` | `agent-operator-system` |
 
@@ -167,10 +167,9 @@ Creating, changing or deleting a `Tool` re-wires running agents within seconds. 
 
 ## Sandbox, GitHub and web access
 
-**Code.** OpenClaw's `exec` is always on and runs inside the agent's own OpenShell sandbox, so
-OpenClaw agents are not wired to the `sandbox` MCP server. That server (`execute_python`,
-`execute_shell`, `install_package`, `reset_sandbox`, in an agent-sandbox pod of the
-`claw-agent-pool` pool per agent) is still installed, for harnesses without their own exec.
+**Code.** OpenClaw's `exec` is always on and runs inside the agent's own OpenShell sandbox, under
+its policy. There is no separate code-execution server: the `sandbox` MCP server of earlier
+releases, and its `claw-agent-pool` pool, are removed on upgrade.
 
 **GitHub** (skill `github`): issues, branches, commits and pull requests. Pull requests always
 open as drafts; only `mark_pr_ready` makes one ready for review. Calls use the agent's own PAT

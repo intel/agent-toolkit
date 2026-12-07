@@ -124,7 +124,7 @@ function toRow(obj: any): AgentRow {
     owner: spec.owner?.principal ?? "",
     ownerUsername: spec.owner?.username ?? "",
     skills: spec.skills ?? [],
-    runtime: spec.runtime ?? DEFAULT_HARNESS,
+    runtime: harnessOf(spec),
     desiredState,
     phase: status.phase ?? "Unknown",
     suspendReason: status.suspendReason ?? "",
@@ -292,6 +292,9 @@ export const OPENSHELL_MAX_NAMESPACE = 19;
 // The harnesses (spec.runtime) the operator runs in an OpenShell sandbox; a new one is one entry here.
 export const HARNESSES = ["openclaw"];
 export const DEFAULT_HARNESS = HARNESSES[0];
+/** The harness an Agent runs: "openshell", from before harnesses, ran OpenClaw as "openclaw" does. */
+export const harnessOf = (spec: any): string =>
+  spec?.runtime === "openshell" ? "openclaw" : spec?.runtime || DEFAULT_HARNESS;
 
 /** The Agent's harness, refused here with the operator's reasons so the caller sees them at once. */
 export function validateRuntime(runtime: string | undefined, name: string, ownerUsername: string,
@@ -522,5 +525,5 @@ export function provisioningSteps(agent: any): { phase: string; runtime: string;
       : ["Disabled", "Suspended"].includes(c.reason) ? "na" : phase === "Failed" ? "error" : "pending";
     return { key, label, state, detail: c?.message ?? "" };
   });
-  return { phase, runtime: agent?.spec?.runtime ?? DEFAULT_HARNESS, steps: [{ key: "agent", label: "Agent", state: "ok", detail: `${crNs}/${name}` }, ...steps] };
+  return { phase, runtime: harnessOf(agent?.spec), steps: [{ key: "agent", label: "Agent", state: "ok", detail: `${crNs}/${name}` }, ...steps] };
 }

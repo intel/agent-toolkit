@@ -278,7 +278,7 @@ export default function AgentsPage() {
           <TableHeader>
             <TableRow>
               <TableHead>Name</TableHead>
-              <TableHead>Runtime</TableHead>
+              <TableHead>Harness</TableHead>
               <TableHead>Skills</TableHead>
               <TableHead>Phase</TableHead>
               <TableHead>Age</TableHead>
@@ -304,7 +304,7 @@ export default function AgentsPage() {
               <TableRow>
                 <TableHead>Name</TableHead>
                 <TableHead>Owner</TableHead>
-                <TableHead>Runtime</TableHead>
+                <TableHead>Harness</TableHead>
                 <TableHead>Skills</TableHead>
                 <TableHead>Phase</TableHead>
                 <TableHead>Granted</TableHead>
@@ -346,7 +346,7 @@ export default function AgentsPage() {
                 <TableRow>
                   <TableHead>Name</TableHead>
                   <TableHead>Owner</TableHead>
-                  <TableHead>Runtime</TableHead>
+                  <TableHead>Harness</TableHead>
                   <TableHead>Phase</TableHead>
                   <TableHead>Age</TableHead>
                   <TableHead>Actions</TableHead>
