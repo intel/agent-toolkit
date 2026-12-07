@@ -21,6 +21,7 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/code \
     FASTMCP_CHECK_FOR_UPDATES=off FASTMCP_SHOW_SERVER_BANNER=false
 COPY --from=deps /install /usr/local
 COPY agent-operator/controller.py agent-operator/claw_adapter.py agent-operator/openshell_adapter.py \
+     agent-operator/harness.py \
      agent-operator/openclaw-instance.yaml.j2 \
      agent-operator/identity_proxy.py agent-operator/web_fetch_proxy.py /code/
 COPY mcp/auth.py mcp/memory.py mcp/sandbox.py mcp/github.py /code/mcp/

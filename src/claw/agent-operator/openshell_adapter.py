@@ -1,33 +1,32 @@
 # Copyright (C) 2025-2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""openshell runtime: OpenClaw in an NVIDIA OpenShell sandbox, in the agent's own namespace.
+"""openshell runtime: a harness (OpenClaw today) in an NVIDIA OpenShell sandbox, in the agent's
+own namespace.
 
 The agent namespace is also the agent's OpenShell workspace (operator workspace mode), so
 the sandbox's workload and supervisor pods live beside its identity proxy. The agent process
 runs in the workload pod, which reaches only its supervisor; every connection it opens is
 checked against the policy rendered here, and the model key stays in the gateway (the pod
-sees a placeholder). OpenClaw serves on loopback; users reach it through the gateway's
-service route, which only the platform gateway may call (openshell-gateway-ingress).
+sees a placeholder). The harness serves on loopback; users reach it through the gateway's
+service route, which only the platform gateway may call (openshell-gateway-ingress). What the
+program is (command, config, port, binaries) comes from the harness, in harness.py.
 """
 import base64
 import json
 import os
 import pathlib
 import re
-import secrets
 import urllib.error
 import urllib.parse
 import urllib.request
 
 import claw_adapter
+import harness as harnesses
 
-WORKSPACE = "/sandbox/.openclaw/workspace"
-CONFIG_PATH = "/sandbox/.openclaw/openclaw.json"
-LOG_PATH = "/sandbox/.openclaw/logs/openclaw.log"
 # What the claw runtime gives OpenClaw (the OpenClaw operator's defaults).
 DEFAULT_RESOURCES = {"requests": {"cpu": "500m", "memory": "1Gi"}, "limits": {"cpu": "2", "memory": "4Gi"}}
+# The exposed service, part of every agent's route hostname (service_host), whatever its harness.
 SERVICE_NAME = "openclaw"
-SERVICE_PORT = 18789
 # Workspace names become part of service hostnames; OpenShell rejects longer ones.
 MAX_WORKSPACE_NAME = 19
 # The objects of the openshell-workspace chart, created per agent namespace.
@@ -37,7 +36,6 @@ WORKSPACE_SSH_POLICY = "openshell-workspace-sandbox-ssh"
 # Read-only system paths and the two writable ones; fixed when the sandbox is created.
 READ_ONLY_PATHS = ["/usr", "/lib", "/proc", "/dev/urandom", "/app", "/etc", "/var/log"]
 READ_WRITE_PATHS = ["/sandbox", "/tmp", "/dev/null"]  # nosec B108: sandbox-local tmp
-NODE = "/usr/local/bin/node"
 PYPI_HOSTS = ["pypi.org", "files.pythonhosted.org"]
 # The image's interpreter; `*` within a segment is the only glob OpenShell 0.1.x accepts.
 PYTHON = "/usr/bin/python3*"
@@ -48,10 +46,6 @@ PYTHON = "/usr/bin/python3*"
 DNS_CAPTURE_ANNOTATION = "ambient.istio.io/dns-capture"
 MESH_TUNNEL_PORT = 15008
 MESH_POLICY = "openshell-sandbox-mesh"
-# OpenClaw's own loopback clients (a subagent handing its result back, for one) carry no x-gw-user,
-# so trusted-proxy auth refuses them; a password admits loopback callers that send it. Kept in a
-# Secret so every config rewrite renders the same file and does not restart OpenClaw.
-GATEWAY_PASSWORD_SECRET = "openclaw-gateway-password"
 # The two model gateways an openshell agent may use. genai-gateway (LiteLLM) holds budgets and the
 # content-safety guardrail; its key is injected by the workspace's provider. ai-gateway (Envoy AI
 # Gateway) needs no key in-cluster and is reached directly, when the cluster enables it.
@@ -66,12 +60,6 @@ AGENT_KEY_ROUTES = ["/v1/chat/completions", "/chat/completions", "/v1/completion
 NO_KEY = claw_adapter.NO_KEY
 # Code runs with OpenClaw's own exec in the sandboxed pod, so the sandbox MCP is not wired.
 EXCLUDED_SKILLS = {"sandbox"}
-# The config is written once from the environment; later edits arrive as a file and a restart.
-START_COMMAND = (
-    'mkdir -p "$(dirname "$OC_CONFIG")" '
-    '&& { [ -s "$OC_CONFIG" ] || printf %s "$OC_CONFIG_B64" | base64 -d > "$OC_CONFIG"; } '
-    '&& cd /app && exec node openclaw.mjs gateway --port ' + str(SERVICE_PORT))
-
 
 def config_from_env(env=None):
     """Adapter configuration, from the operator container's environment."""
@@ -178,8 +166,9 @@ def _url_endpoint(url):
 class OpenShellAdapter(claw_adapter.ClawAdapter):
     """Same model, tool and identity wiring as the claw runtime; a different workload."""
 
-    def __init__(self, core, config, client_factory=None, litellm=None, fetch_json=None):
+    def __init__(self, core, config, client_factory=None, litellm=None, fetch_json=None, harness=None):
         super().__init__(core, config)
+        self.harness = harness or harnesses.OpenClawHarness()
         self.os_cfg = config["openshell"]
         self._litellm_call = litellm or self._litellm_http
         self._fetch_json = fetch_json or self._get_json
@@ -246,10 +235,8 @@ class OpenShellAdapter(claw_adapter.ClawAdapter):
         self.core.apply_identity_proxy(ctx.name, ctx.namespace, routes, ctx.logger,
                                        tool_credentials=self._tool_credentials(ctx))
         self.update_policy(ctx)
-        self._write(ctx, CONFIG_PATH, self._config_json(ctx))
-        # The supervisor restarts the main process (restart policy always) with the new file. The
-        # bracket keeps pkill -f from matching this shell's own command line, which would kill it.
-        self._exec(ctx, ["sh", "-c", "pkill -f '[o]penclaw-gateway' || true"])
+        self._write(ctx, self.harness.config_path, self._config_json(ctx))
+        self._exec(ctx, self.harness.restart)
 
     def seed(self, ctx, files):
         """Write the spec.workspace files whose content changed; the workspace survives restarts."""
@@ -258,7 +245,7 @@ class OpenShellAdapter(claw_adapter.ClawAdapter):
 
     def _refresh(self, ctx):
         """An existing sandbox follows this operator's policy and config, as after an upgrade. The
-        policy applies live; the config is rewritten, and OpenClaw restarted, only if it changed.
+        policy applies live; the config is rewritten, and the harness restarted, only if it changed.
         Never raises: the agent keeps running on what it has."""
         try:
             pb, _ = self._pb()
@@ -270,16 +257,17 @@ class OpenShellAdapter(claw_adapter.ClawAdapter):
                 return  # stopped or starting: an update or the next restart catches up
             image = sandbox.spec.template.image
             if image and image != self.os_cfg["image"]:
-                # A sandbox keeps the image it was made with, and an older OpenClaw may refuse
+                # A sandbox keeps the image it was made with, and an older harness may refuse
                 # this operator's config, so it keeps its own. Recreating the agent upgrades it.
                 ctx.logger.info(f"'{ctx.name}' runs {image}, not {self.os_cfg['image']}: "
                                 "its config is left as is; recreate the agent to upgrade it")
                 return
             config = self._config_json(ctx)
-            if self._exec(ctx, ["cat", CONFIG_PATH]).stdout.strip() == config.strip():
+            path = self.harness.config_path
+            if self._exec(ctx, ["cat", path]).stdout.strip() == config.strip():
                 return
-            self._write(ctx, CONFIG_PATH, config)
-            self._exec(ctx, ["sh", "-c", "pkill -f '[o]penclaw-gateway' || true"])
+            self._write(ctx, path, config)
+            self._exec(ctx, self.harness.restart)
             ctx.logger.info(f"Rewrote the OpenClaw config of '{ctx.name}' and restarted it")
         except Exception as e:
             ctx.logger.warning(f"Could not bring '{ctx.name}' up to date (continuing): {e}")
@@ -464,39 +452,6 @@ class OpenShellAdapter(claw_adapter.ClawAdapter):
             raise ValueError(f"Secret {ns}/{name} has no '{key}'")
         return base64.b64decode(data[key]).decode()
 
-    def _gateway_password(self, ctx):
-        """The agent's loopback gateway password, from its Secret; made once, on first use.
-
-        It opens only this agent's own gateway, and only from loopback inside its sandbox: the
-        platform's route still needs x-gw-user. The namespace, and so the Secret, go with the agent."""
-        c = self.k8s.client
-        api = c.CoreV1Api()
-        try:
-            data = api.read_namespaced_secret(GATEWAY_PASSWORD_SECRET, ctx.namespace).data or {}
-            if data.get("password"):
-                return base64.b64decode(data["password"]).decode()
-            exists = True
-        except c.ApiException as e:
-            if e.status != 404:
-                raise
-            exists = False
-        password = secrets.token_urlsafe(32)
-        body = c.V1Secret(
-            metadata=c.V1ObjectMeta(name=GATEWAY_PASSWORD_SECRET, namespace=ctx.namespace,
-                                    labels={"app.kubernetes.io/managed-by": "agent-operator",
-                                            "intel-stack.io/agent": ctx.name}),
-            string_data={"password": password})
-        if exists:
-            api.replace_namespaced_secret(GATEWAY_PASSWORD_SECRET, ctx.namespace, body)
-            return password
-        try:
-            api.create_namespaced_secret(ctx.namespace, body)
-        except c.ApiException as e:
-            if e.status != 409:
-                raise
-            return self._gateway_password(ctx)  # made by a concurrent reconcile: use that one
-        return password
-
     def _ensure_provider(self, ctx):
         """The workspace's model provider; it holds the key, the sandbox sees a placeholder."""
         if not self.genai:
@@ -652,49 +607,13 @@ class OpenShellAdapter(claw_adapter.ClawAdapter):
         return model
 
     def _config_json(self, ctx):
-        """openclaw.json: the claw runtime's config, served on loopback behind the gateway relay."""
-        import json  # noqa: PLC0415
-        tools, plugins = {}, []
-        for skill in ctx.skills or []:
-            tools.update(claw_adapter.SKILL_MAP.get(skill, {}).get("tools", {}))
-            plugins.extend(claw_adapter.SKILL_MAP.get(skill, {}).get("plugins", []))
-        # Code execution is this runtime's purpose: exec is always on, in the sandboxed pod.
-        tools.update(claw_adapter.SKILL_MAP["shell"]["tools"])
-        mcp_servers, _ = self._mcp_wiring(ctx)
-        # The relay delivers every request from loopback, after the platform gateway signed the
-        # user in and named them in x-gw-user; nothing else can reach the relay.
-        cfg = {**self.cfg, "trustedProxies": ["127.0.0.1/32"]}
-        model = self._model_vars(ctx)
-        cr = claw_adapter._render_cr(
-            "openclaw-instance.yaml.j2", cfg=cfg, name=ctx.name, namespace=ctx.namespace,
-            cr_namespace=ctx.cr_namespace, owner_label=ctx.owner.replace("@", "_at_"),
-            model_key_secret="unused", tools=tools, plugins=plugins, tools_deny=ctx.tools_deny,
-            mcp_servers=mcp_servers, web_fetch_proxy="", **model)
-        config = cr["spec"]["config"]["raw"]
-        provider, _, key = self.model_gateway(ctx)
-        config["models"]["providers"][provider]["apiKey"] = key
-        # What the OpenClaw operator adds on the claw runtime: without gateway.mode OpenClaw
-        # refuses to start. Loopback only: the supervisor's relay is the way in.
-        config["gateway"].update(mode="local", bind="loopback", port=SERVICE_PORT)
-        config["gateway"]["auth"]["password"] = self._gateway_password(ctx)
-        # /tmp, OpenClaw's default log dir, is wiped on every restart, so the log of a failure was
-        # gone after the next update. A fixed name is not pruned daily: cap it (5 archives kept).
-        config["logging"] = {"file": LOG_PATH, "maxFileBytes": 10 * 1024 * 1024}
-        # Memory embeddings go through LiteLLM with the agent's own key, like its chats, so no
-        # rule needs the AI Gateway, where any model answers with no key and no accounting.
-        # Without LiteLLM they go to the embedding URL (the embedding model's own), which the
-        # policy then allows.
-        search = config.get("memory", {}).get("search")
-        if search and self.genai:
-            search["remote"] = {"baseUrl": self.os_cfg["modelBaseUrl"] or self.model_base_url,
-                                "apiKey": "${OPENAI_API_KEY}"}
-        return json.dumps(config, indent=2)
+        return self.harness.config(self, ctx)
 
     def _policy(self, ctx, routes):
         """Default deny, plus exactly what this agent needs. The provider adds the model endpoint."""
         from google.protobuf import json_format  # noqa: PLC0415
         from openshell._proto import sandbox_pb2  # noqa: PLC0415
-        node = [{"path": NODE}]
+        node = [{"path": b} for b in self.harness.binaries]
         rules = {}
         if routes:
             proxy = f"{claw_adapter.IDENTITY_PROXY_SERVICE}.{ctx.namespace}.svc.cluster.local"
@@ -742,19 +661,14 @@ class OpenShellAdapter(claw_adapter.ClawAdapter):
                                         resources=resources),
             policy=self._policy(ctx, routes),
             providers=[self.os_cfg["providerName"]] if self.genai else [],
-            # SQLite (OpenClaw's memory index) puts temp files in /var/tmp before /tmp. /var/tmp
-            # looks writable but the policy denies it, so the index could never be built.
-            # OpenClaw's exec wrapper writes /proc/self/oom_score_adj, which the sandbox refuses;
-            # the shell's error starts every exec result, and the model takes it for a failure.
-            environment={"HOME": "/sandbox", "OC_CONFIG": CONFIG_PATH, "TMPDIR": "/tmp", "SQLITE_TMPDIR": "/tmp",
-                         "OPENCLAW_CHILD_OOM_SCORE_ADJ": "0",
-                         "OC_CONFIG_B64": base64.b64encode(config.encode()).decode()},
-            command=["sh", "-c", START_COMMAND],
+            environment={"HOME": "/sandbox", "TMPDIR": "/tmp",  # nosec B108: sandbox-local tmp
+                         **self.harness.environment(config)},
+            command=self.harness.command,
             restart_policy=pb.SANDBOX_RESTART_POLICY_ALWAYS)
         self.client.create(
             workspace=ctx.namespace, name=ctx.name, spec=spec,
             labels={"intel-stack.io/agent": ctx.name, "intel-stack.io/owner": ctx.owner.replace("@", "_at_")},
-            service_exposures=[ServiceExposure(service=SERVICE_NAME, target_port=SERVICE_PORT)])
+            service_exposures=[ServiceExposure(service=SERVICE_NAME, target_port=self.harness.port)])
         ctx.logger.info(f"Created OpenShell sandbox '{ctx.name}' in workspace '{ctx.namespace}'")
 
     # ── Files ────────────────────────────────────────────────────────────────
@@ -781,7 +695,7 @@ class OpenShellAdapter(claw_adapter.ClawAdapter):
             content = content or ""
             data = base64.b64decode(content[len("base64:"):]) if content.startswith("base64:") else content.encode()
             try:
-                self._write(ctx, f"{WORKSPACE}/{rel}", data)
+                self._write(ctx, f"{self.harness.workspace}/{rel}", data)
                 seeded.append(rel)
             except Exception as e:
                 ctx.logger.warning(f"Could not seed '{rel}' for '{ctx.name}': {e}")

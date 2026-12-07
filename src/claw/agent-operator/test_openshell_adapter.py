@@ -9,6 +9,7 @@ import unittest
 from google.protobuf import json_format
 
 import openshell_adapter as oa
+from harness import OpenClawHarness as OC
 
 TOOLS = {
     "memory": {"url": "http://mcp-memory-server.agent-operator-system.svc.cluster.local:8000/sse",
@@ -75,7 +76,7 @@ class _K8s:
                                             for k, v in body["string_data"].items()}
                     if name == "read_namespaced_secret":
                         secret, ns = args
-                        if secret == oa.GATEWAY_PASSWORD_SECRET:
+                        if secret == OC.password_secret:
                             if (ns, secret) not in k8s.secrets:
                                 raise _ApiException(404)
                             return types.SimpleNamespace(data=k8s.secrets[(ns, secret)])
@@ -198,7 +199,7 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual([e["port"] for e in proxy["endpoints"]], sorted(routes))
         self.assertTrue(all(e["host"] == "identity-proxy.agent-vkumar4-oss.svc.cluster.local"
                             for e in proxy["endpoints"]))
-        self.assertEqual(proxy["binaries"], [{"path": oa.NODE}])
+        self.assertEqual(proxy["binaries"], [{"path": b} for b in OC.binaries])
 
     def test_web_allowlist_covers_subdomains_and_never_grants_any_host(self):
         a, *_ = _adapter()
@@ -240,7 +241,7 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(gw["auth"]["trustedProxy"]["userHeader"], "x-gw-user")
         self.assertEqual(gw["controlUi"]["basePath"], "/gw/user-vkumar4/oss")
         # OpenClaw will not start without a mode, and must serve on loopback only.
-        self.assertEqual((gw["mode"], gw["bind"], gw["port"]), ("local", "loopback", oa.SERVICE_PORT))
+        self.assertEqual((gw["mode"], gw["bind"], gw["port"]), ("local", "loopback", OC.port))
 
     def test_openclaw_s_own_loopback_clients_get_a_password_that_stays_the_same(self):
         a, _, k8s, _ = _adapter()
@@ -264,7 +265,7 @@ class ConfigTest(unittest.TestCase):
 
     def test_a_password_secret_without_a_password_is_refilled(self):
         a, _, k8s, _ = _adapter()
-        k8s.secrets[("agent-vkumar4-oss", oa.GATEWAY_PASSWORD_SECRET)] = {}
+        k8s.secrets[("agent-vkumar4-oss", OC.password_secret)] = {}
         password = json.loads(a._config_json(_ctx()))["gateway"]["auth"]["password"]
         self.assertTrue(password)
         self.assertIn("replace_namespaced_secret", [c for c, _ in k8s.calls])
@@ -602,7 +603,7 @@ class WithoutLiteLLMTest(unittest.TestCase):
         a.create(ctx)
         self.assertFalse([m for m, _ in client._stub.calls if m in ("GetProvider", "CreateProvider")])
         self.assertFalse([a for n, a in k8s.calls if n == "read_namespaced_secret"
-                          and a[0] != oa.GATEWAY_PASSWORD_SECRET])  # no cluster key read
+                          and a[0] != OC.password_secret])  # no cluster key read
         self.assertEqual(list(client.created[0]["spec"].providers), [])
 
     def test_chat_and_embeddings_use_the_ai_gateway_which_the_policy_allows(self):
@@ -671,7 +672,7 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual((made["workspace"], made["name"]), ("agent-vkumar4-oss", "oss"))
         self.assertEqual(list(made["spec"].providers), ["genai-gateway"])
         self.assertNotIn(KEY, str(made["spec"]))  # the key never enters the sandbox spec
-        self.assertEqual(made["service_exposures"][0].target_port, oa.SERVICE_PORT)
+        self.assertEqual(made["service_exposures"][0].target_port, OC.port)
         env = dict(made["spec"].template.environment) or dict(made["spec"].environment)
         self.assertEqual((env["TMPDIR"], env["SQLITE_TMPDIR"]), ("/tmp", "/tmp"))  # writable by the policy
         self.assertIn("/tmp", oa.READ_WRITE_PATHS)
@@ -708,7 +709,7 @@ class LifecycleTest(unittest.TestCase):
         a, client, *_ = _adapter(client=client)
         a.create(_ctx())
         self.assertIn("UpdateConfig", [m for m, _ in client._stub.calls])
-        writes = [stdin for argv, stdin in client.execs if argv[-1] == oa.CONFIG_PATH and stdin]
+        writes = [stdin for argv, stdin in client.execs if argv[-1] == OC.config_path and stdin]
         self.assertEqual(len(writes), 1)  # the fake's config is empty, so it differs
         self.assertTrue(any("pkill" in " ".join(argv) for argv, _ in client.execs))
 
@@ -742,7 +743,7 @@ class LifecycleTest(unittest.TestCase):
         client.exec = lambda name, argv, **kw: (client.execs.append((argv, kw.get("stdin"))),
                                                types.SimpleNamespace(exit_code=0, stdout=current, stderr=""))[1]
         a.create(_ctx())
-        self.assertEqual([argv for argv, _ in client.execs], [["cat", oa.CONFIG_PATH]])
+        self.assertEqual([argv for argv, _ in client.execs], [["cat", OC.config_path]])
 
     def test_a_sandbox_on_an_older_image_keeps_its_config(self):
         client = _Client(exists=True)
@@ -786,8 +787,8 @@ class LifecycleTest(unittest.TestCase):
         a, *_ = _adapter()
         cfg = json.loads(a._config_json(_ctx()))
         self.assertIs(cfg["tools"]["toolSearch"], False)
-        self.assertEqual(cfg["logging"]["file"], oa.LOG_PATH)
-        self.assertTrue(oa.LOG_PATH.startswith("/sandbox/"))  # /tmp is wiped on every restart
+        self.assertEqual(cfg["logging"]["file"], OC.log_path)
+        self.assertTrue(OC.log_path.startswith("/sandbox/"))  # /tmp is wiped on every restart
 
     def test_an_update_writes_no_workspace_file_and_seed_writes_only_what_it_is_given(self):
         client = _Client()
@@ -795,17 +796,17 @@ class LifecycleTest(unittest.TestCase):
         a, client, *_ = _adapter(client=client)
         ctx = _ctx(files={"GOALS.md": "seed", "SOUL.md": "you are Nova"})
         a.update(ctx)
-        self.assertFalse([argv for argv, _ in client.execs if argv[-1].startswith(oa.WORKSPACE)])
+        self.assertFalse([argv for argv, _ in client.execs if argv[-1].startswith(OC.workspace)])
         a.seed(ctx, {"SOUL.md": "you are Nova, brief"})
-        written = [argv[-1] for argv, _ in client.execs if argv[-1].startswith(oa.WORKSPACE)]
-        self.assertEqual(written, [f"{oa.WORKSPACE}/SOUL.md"])
+        written = [argv[-1] for argv, _ in client.execs if argv[-1].startswith(OC.workspace)]
+        self.assertEqual(written, [f"{OC.workspace}/SOUL.md"])
 
     def test_seeding_writes_safe_paths_only_and_decodes_base64(self):
         a, client, *_ = _adapter()
         ctx = _ctx(files={"AGENTS.md": "hi", "../etc/x": "no", "bin/run": "base64:" + base64.b64encode(b"\x01").decode()})
         a._seed_files(ctx, ctx.workspace_files)
         written = {argv[-1]: stdin for argv, stdin in client.execs}
-        self.assertEqual(written, {f"{oa.WORKSPACE}/AGENTS.md": b"hi", f"{oa.WORKSPACE}/bin/run": b"\x01"})
+        self.assertEqual(written, {f"{OC.workspace}/AGENTS.md": b"hi", f"{OC.workspace}/bin/run": b"\x01"})
         self.assertTrue(any("unsafe" in w for w in ctx.logger.warnings))
 
     def test_service_host_is_what_the_gateway_route_targets(self):
