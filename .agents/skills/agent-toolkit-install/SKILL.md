@@ -1,6 +1,6 @@
 ---
 name: agent-toolkit-install
-description: Install, check, update or remove Intel® Agent Toolkit with Toolkit Manager (intel/toolkit-manager, toolkit_manager.sh). Use when someone says "install the Agent Toolkit", "set up agent toolkit on my server", "is my machine big enough", "my install fails", "is my install working", "add a node", "upgrade the toolkit" or "remove it / start over". Checks host prerequisites first (memory for the default models, AMX CPU, proxy, Docker, ports, Hugging Face token, Kata needs), then walks configure, init agent-toolkit, environment settings, install, validate and client access, and explains what each teardown target deletes.
+description: Install, check, update or remove Intel® Agent Toolkit with Toolkit Manager (intel/toolkit-manager, toolkit_manager.sh). Use when someone says "install the Agent Toolkit", "set up agent toolkit on my server", "is my machine big enough", "my install fails", "turn on verbose or debug output", "share the installer log", "is my install working", "add a node", "upgrade the toolkit" or "remove it / start over". Checks host prerequisites first (memory for the default models, AMX CPU, proxy, Docker, ports, Hugging Face token, Kata needs), then walks configure, init agent-toolkit, environment settings, install, validate and client access, explains what each teardown target deletes, and warns that a debug log holds secrets.
 ---
 
 # Install Intel® Agent Toolkit
@@ -57,6 +57,7 @@ The agent-toolkit-configuration skill explains every key.
 - It starts with the node readiness report on every node in `nodes.yaml` (report only, capped at 5 minutes; `node_preflight_enabled: false` turns it off). The report is in `env/<env>/logs/health-report-latest.{txt,html}`. A FAIL does not stop the install, but fix it with its hint and run the install again.
 - It then installs infrastructure (Kubernetes, storage), platform, inference (LiteLLM, the guard model and the default model) and the toolkit. Validation runs on a fresh single node took 41-57 minutes.
 - Progress and errors go to `env/<env>/logs/install-agent-toolkit-<timestamp>.log`.
+- Debug logging (`TKM_LOG_LEVEL=debug` or `trace`) writes the LiteLLM master key and `HF_TOKEN` into that log in plain text. Before running it, tell the user so. Never paste or share the whole log: quote only the error lines, and delete the log when done. In a `debug` log, leave out the `EXEC` lines (`grep -v '> EXEC '`). A `trace` log has secrets on other lines too, so quote nothing from it beyond the `fatal:` line.
 - If it fails, use the agent-toolkit-troubleshoot skill, fix the cause, and run the same command again. Re-running resumes.
 
 ## 6. Verify and connect

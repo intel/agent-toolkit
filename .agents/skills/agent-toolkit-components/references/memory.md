@@ -54,11 +54,24 @@ DATABASE_URL=$(kubectl get secret pgvector-credentials -n pgvector -o jsonpath='
 
 | Table | Purpose | Notable columns |
 |---|---|---|
-| `agent_memory` | Long-term memory | `agent_id`, `user_id`, `session_id`, `content`, `embedding VECTOR(1536)`, `metadata JSONB` |
+| `agent_memory` | Long-term memory | `agent_id`, `user_id`, `session_id`, `content`, `embedding VECTOR(1536)`, `metadata JSONB`. `agent_id` and `content` are required; `user_id` is `NOT NULL` with default `'default'`, so leave it out or set it, never pass `None` |
 | `agent_events` | Audit and event log | `event_type`, `payload JSONB`, `duration_ms` |
 | `agent_cache` | Semantic cache | `cache_key` (unique), `embedding VECTOR(1536)`, `value JSONB`, `hit_count`, `expires_at` |
 
 The embedding columns are fixed at **1536 dimensions** with HNSW cosine indexes. An embedding model with another size fails with `expected 1536 dimensions, not N`. Create your own table with the right dimension (for example `VECTOR(768)` for a 768-dimension model), or alter the column before storing data.
+
+Store and search (psycopg 3; `embedding` and `query` are lists of floats):
+
+```python
+import os, psycopg
+vec = lambda v: "[" + ",".join(map(str, v)) + "]"   # pgvector's text form; pass it with ::vector
+with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+    conn.execute("CREATE TABLE IF NOT EXISTS my_docs (id bigserial PRIMARY KEY, content text, embedding vector(768))")
+    conn.execute("INSERT INTO my_docs (content, embedding) VALUES (%s, %s::vector)", ("some text", vec(embedding)))
+    rows = conn.execute("SELECT content FROM my_docs ORDER BY embedding <=> %s::vector LIMIT 3", (vec(query),)).fetchall()
+```
+
+`<=>` is cosine distance, the same as the shipped indexes.
 
 ## Embeddings
 

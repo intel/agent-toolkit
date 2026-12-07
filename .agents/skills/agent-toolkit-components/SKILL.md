@@ -50,6 +50,8 @@ Steps marked **(changes the cluster)** in the references create or change object
 | OpenShell: CLI, sandboxes, allowed binaries | `references/openshell.md` |
 | KubeRay, Langfuse, OpenTelemetry | `references/ray-and-tracing.md` |
 
+The Agent Sandbox Python SDK is `pip install k8s-agent-sandbox==1.0.10` (the controller's `agent_sandbox_version` without the `v`; 1.0.10 on the main track), imported as `from k8s_agent_sandbox import SandboxClient`. Use only these names, not the older upstream `agentic-sandbox-client` or `agentic_sandbox`. `namespace` and `warmpool` go to `client.create_sandbox(...)` (and `namespace` to the other sandbox calls), not to `SandboxClient()`; the example is in `references/sandbox.md` "Code".
+
 ## Rules
 
 - One virtual key per agent, limited to its models, with a budget. Never give agent code the master key.
@@ -68,8 +70,8 @@ Steps marked **(changes the cluster)** in the references create or change object
 | LiteLLM 500 `Blocked by the content-safety guardrail: ...` | Guardrail decision (or the guard is down) | Read the reason; agent-toolkit-troubleshoot skill, GRD-1 |
 | `WRONGPASS invalid username-password pair` | An old password (Redis was reinstalled), or a client that sends an empty username | Use the current `REDIS_URL` |
 | `expected 1536 dimensions, not N` | The pre-created pgvector tables are 1536-d | Create a table with your dimension |
-| Sandbox SDK `SandboxWarmPoolNotFoundError`, or 403 `... in the namespace "default"` | Wrong namespace (the SDK default is `default`) or wrong warm pool name | `namespace="agent-sandbox-system"`, `warmpool="python-pool"` |
-| Sandbox SDK 403 `cannot create resource "sandboxclaims"` | No RBAC for the pod's ServiceAccount | Role in `references/sandbox.md` |
+| Sandbox SDK `SandboxWarmPoolNotFoundError`, or 403 `cannot create resource "sandboxclaims" ... in the namespace "default"` | Wrong namespace, not RBAC: the SDK default is `default` (or the warm pool name is wrong) | `namespace="agent-sandbox-system"`, `warmpool="python-pool"` |
+| Sandbox SDK 403 `cannot create resource "sandboxclaims" ... in the namespace "agent-sandbox-system"` | No RBAC for the pod's ServiceAccount | Role in `references/sandbox.md` |
 | `SandboxRequestError` with `status_code` 401 | No ServiceAccount token, an expired one, or one made with `--audience` | `extra_headers={"Authorization": f"Bearer {token}"}` with the pod's token; `references/sandbox.md` |
 | OpenShell `policy_denied` | The calling program is not in the provider's `binaries` | `references/openshell.md` |
 

@@ -16,7 +16,7 @@ sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -v ' EXEC ' | awk '{l[NR]=$0} END{for(i=
 - A `fatal:` followed by `...ignoring` is harmless. Kubespray probes things on a fresh install (`etcd --version`, `calicoctl.sh get ...`).
 - `FAILED - RETRYING: ... (N retries left)` is polling.
 - `the output has been hidden due to the fact that 'no_log: true'` hides secret-handling tasks. Debug them from the pod side (logs, Secret present or not). Never turn `no_log` off.
-- `TKM_LOG_LEVEL=debug ./toolkit_manager.sh install ...` gives verbose Ansible output (`-vvv`). That log holds secrets in plain text, even from `no_log` tasks: the `EXEC` lines of the model deploy carry the LiteLLM master key and `HF_TOKEN`. Never share a debug log, leave out its `EXEC` lines when you read it (`grep -v '> EXEC '`), and delete it when done.
+- `TKM_LOG_LEVEL=debug ./toolkit_manager.sh install ...` gives verbose Ansible output (`-vvv`). That log holds secrets in plain text, even from `no_log` tasks: the `EXEC` lines of the model deploy carry the LiteLLM master key and `HF_TOKEN`. Never share a debug log, leave out its `EXEC` lines when you read it (`grep -v '> EXEC '`), and delete it when done. With `TKM_LOG_LEVEL=trace` (Ansible debug output), other lines hold secrets too, including the context lines the command above prints: read only the `fatal:` lines (`grep -n 'fatal:'`).
 
 ## Before or at the start of the install
 
