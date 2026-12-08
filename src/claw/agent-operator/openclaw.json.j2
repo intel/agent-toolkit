@@ -61,6 +61,11 @@ gateway:
       # The dashboard's browser device is approved as that user, without admin.
       deviceAutoApprove:
         enabled: true
+    # The owner is admin of their own agent (config, MCP servers, terminal, skills); people
+    # it is shared with keep the default operator scopes. Matched to x-gw-user per connection.
+    [% if owner %]
+    identityScopes: [[ {owner: ["operator.admin"]} | tojson ]]
+    [% endif %]
     # For OpenClaw's own loopback clients, which carry no x-gw-user.
     password: [[ password | tojson ]]
   controlUi:

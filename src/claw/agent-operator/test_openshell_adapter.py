@@ -251,6 +251,18 @@ class ConfigTest(unittest.TestCase):
         # OpenClaw will not start without a mode, and must serve on loopback only.
         self.assertEqual((gw["mode"], gw["bind"], gw["port"]), ("local", "loopback", OC.port))
 
+    def test_only_the_owner_is_admin_of_the_dashboard(self):
+        auth = self.cfg["gateway"]["auth"]
+        self.assertEqual(auth["identityScopes"], {"vkumar4@example.com": ["operator.admin"]})
+        # Everyone else signed in (grantees) gets OpenClaw's default scopes, which exclude admin.
+        self.assertNotIn("scopes", auth["trustedProxy"]["deviceAutoApprove"])
+
+    def test_an_owner_without_an_email_makes_nobody_admin(self):
+        a, *_ = _adapter()
+        ctx = _ctx()
+        ctx.owner = "unknown"
+        self.assertNotIn("identityScopes", json.loads(a._config_json(ctx))["gateway"]["auth"])
+
     def test_openclaw_s_own_loopback_clients_get_a_password_that_stays_the_same(self):
         a, _, k8s, _ = _adapter()
         ctx = _ctx()

@@ -112,7 +112,8 @@ class OpenClawHarness:
             "openclaw.json.j2", cfg=runtime.cfg, name=ctx.name, cr_namespace=ctx.cr_namespace,
             tools=tools, plugins=plugins, tools_deny=ctx.tools_deny, mcp_servers=mcp_servers,
             model_key=key, embedding_base_url=embedding[0], embedding_key=embedding[1],
-            password=self._password(runtime, ctx), port=self.port, log_path=self.log_path,
+            password=self._password(runtime, ctx), port=self.port,
+            owner=ctx.owner if "@" in str(getattr(ctx, "owner", "")) else "", log_path=self.log_path,
             **runtime._model_vars(ctx))
         return json.dumps(config, indent=2)
 
