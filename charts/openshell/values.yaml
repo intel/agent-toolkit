@@ -21,6 +21,10 @@ workspaceResources:
   enabled: false
 
 gatewayConfig:
+  # Agents are reached through the gateway's sandbox service URLs (the platform gateway's
+  # /gw route); the chart turns these off for Kubernetes since 0.1.10.
+  openshell.gateway:
+    enable_gateway_service_routing: true
   openshell.drivers.kubernetes:
     # Sandboxes in the ambient mesh opt out of ztunnel's DNS capture, which the sandbox
     # runtime's DNS self-check rejects (the agent operator sets it on its agents).
