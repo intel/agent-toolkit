@@ -184,16 +184,16 @@ def _endpoint(host, port, protocol=""):
     return ep
 
 
-def _web_hosts(allowlist):
+def _web_hosts(allowlist, logger):
     """spec.webFetchAllowlist as policy hosts: each domain and its subdomains at any depth.
 
-    "*" is any public site: OpenShell's "**" host, which reaches no private, loopback or
-    link-local address (the cluster's included) while the endpoint sets no allowed_ips."""
+    "*" (every site) is not granted: OpenShell refuses "*" and "**" as hosts, and its DNS
+    resolves only the hosts a policy names, so no rule can reach every site."""
     hosts = []
     for entry in allowlist or []:
         domain = str(entry).strip().lower()
         if domain == "*":
-            hosts.append("**")
+            logger.warning("webFetchAllowlist '*' is not supported by the sandbox policy; list domains")
         elif domain:
             hosts.append(domain)
             # A wildcard needs at least three labels.
@@ -759,7 +759,7 @@ class OpenShellAdapter:
                 endpoints.append(ep)
         if endpoints:
             rules["agent_services"] = {"name": "agent-services", "binaries": node, "endpoints": endpoints}
-        web = _web_hosts(ctx.spec.get("webFetchAllowlist"))
+        web = _web_hosts(ctx.spec.get("webFetchAllowlist"), ctx.logger)
         if web:
             rules["web_fetch"] = {"name": "web-fetch-allowlist", "binaries": node,
                                   "endpoints": [{"host": h, "ports": [80, 443]} for h in web]}

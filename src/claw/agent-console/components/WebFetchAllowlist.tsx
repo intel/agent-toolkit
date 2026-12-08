@@ -19,7 +19,8 @@ export function WebFetchAllowlistHint() {
       Adding a domain (e.g.{" "}
       <code className="rounded bg-muted px-1 py-0.5">github.com</code>) also allows its subdomains
       (e.g. <code className="rounded bg-muted px-1 py-0.5">api.github.com</code>) — no separate entry
-      needed. Changes apply at once, without a restart.
+      needed. Every site (<code className="rounded bg-muted px-1 py-0.5">*</code>) cannot be allowed:
+      OpenShell reaches only the hosts its policy names. Changes apply at once, without a restart.
     </p>
   );
 }
@@ -28,7 +29,6 @@ export default function WebFetchAllowlist({
   domains, onChange,
 }: { domains: string[]; onChange: (next: string[]) => void }) {
   const [d, setD] = useState("");
-  const openInternet = domains.includes("*");
 
   function add(raw: string) {
     // Lowercased and trimmed, as the proxy compares lowercase hosts.
@@ -49,7 +49,7 @@ export default function WebFetchAllowlist({
           <TableBody>
             {domains.map((v) => (
               <TableRow key={v}>
-                <TableCell>{v === "*" ? "* (any public site)" : v}</TableCell>
+                <TableCell>{v === "*" ? "* (not allowed: remove it)" : v}</TableCell>
                 <TableCell>
                   <Button type="button" size="sm" variant="destructive" onClick={() => remove(v)}>Remove</Button>
                 </TableCell>
@@ -65,20 +65,8 @@ export default function WebFetchAllowlist({
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(d); } }}
           className="flex-1"
         />
-        <Button type="button" variant="outline" onClick={() => add(d)}>+ Add domain</Button>
-        {/* "*" is reachable in one click but never preselected: it is a
-            deliberate widening to the whole internet, not a starting point. */}
-        {!openInternet && (
-          <Button type="button" variant="outline" onClick={() => add("*")}>Allow all (*)</Button>
-        )}
+        <Button type="button" variant="outline" onClick={() => add(d)} disabled={d.trim() === "*"}>+ Add domain</Button>
       </div>
-      {openInternet && (
-        <p className="mt-2 text-xs text-destructive">
-          <strong>*</strong> lets this agent fetch any public site on the internet. OpenShell still
-          blocks private, loopback and link-local addresses, so the cluster&apos;s own services stay
-          out of reach. Prefer listing the domains the agent actually needs.
-        </p>
-      )}
     </>
   );
 }

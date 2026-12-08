@@ -19,8 +19,14 @@ export function sanitizeWorkspace(input: unknown): Record<string, string> | unde
   return out;
 }
 
-// Lowercased and trimmed; undefined (leave alone) unless an array was sent.
+// Lowercased and trimmed; undefined (leave alone) unless an array was sent. OpenShell resolves
+// only hosts a policy names, so "*" (every site) cannot be granted: refused, not silently dropped.
 export function normalizeWebFetchAllowlist(input: unknown): string[] | undefined {
   if (!Array.isArray(input)) return undefined;
-  return input.map((d) => String(d).trim().toLowerCase()).filter(Boolean);
+  const domains = input.map((d) => String(d).trim().toLowerCase()).filter(Boolean);
+  if (domains.includes("*")) {
+    throw Object.assign(new Error("webFetchAllowlist cannot be '*': the sandbox reaches only the domains "
+      + "it names, so list them (each includes its subdomains)"), { status: 400 });
+  }
+  return domains;
 }

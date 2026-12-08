@@ -133,9 +133,8 @@ spec:
                   type: array
                   description: >-
                     Domains the agent may reach on ports 80 and 443 (subdomains included), by
-                    its sandbox's OpenShell network policy. "*" is any public site: OpenShell
-                    still blocks private, loopback and link-local addresses. Empty means no
-                    external access.
+                    its sandbox's OpenShell network policy. "*" is not granted: OpenShell
+                    reaches only the hosts its policy names. Empty means no external access.
                   default: []
                   maxItems: 100
                   items:
