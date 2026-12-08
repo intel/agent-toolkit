@@ -13,12 +13,13 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 export function WebFetchAllowlistHint() {
   return (
     <p className="text-xs text-muted-foreground">
-      Domains this agent&apos;s built-in web_fetch tool may reach.{" "}
-      <strong>Until you add one, web_fetch reaches nothing</strong> — the tool is still wired, but
-      every request is refused. Egress is opt-in per agent. Adding a domain (e.g.{" "}
+      Sites this agent may reach on the internet (ports 80 and 443), for its web_fetch tool.{" "}
+      <strong>Until you add one, it reaches nothing</strong>: OpenShell, which supervises the
+      sandbox, refuses every connection its policy does not allow, and this list is that policy.
+      Adding a domain (e.g.{" "}
       <code className="rounded bg-muted px-1 py-0.5">github.com</code>) also allows its subdomains
       (e.g. <code className="rounded bg-muted px-1 py-0.5">api.github.com</code>) — no separate entry
-      needed. Enforced by a per-agent proxy, not by the agent pod itself.
+      needed. Changes apply at once, without a restart.
     </p>
   );
 }
@@ -48,7 +49,7 @@ export default function WebFetchAllowlist({
           <TableBody>
             {domains.map((v) => (
               <TableRow key={v}>
-                <TableCell>{v === "*" ? "* (every destination)" : v}</TableCell>
+                <TableCell>{v === "*" ? "* (any public site)" : v}</TableCell>
                 <TableCell>
                   <Button type="button" size="sm" variant="destructive" onClick={() => remove(v)}>Remove</Button>
                 </TableCell>
@@ -73,9 +74,9 @@ export default function WebFetchAllowlist({
       </div>
       {openInternet && (
         <p className="mt-2 text-xs text-destructive">
-          <strong>*</strong> lets this agent fetch any destination on the internet. Still routed
-          through its own proxy, so it is not a NetworkPolicy bypass — but nothing is filtered.
-          Remove it and list the domains the agent actually needs.
+          <strong>*</strong> lets this agent fetch any public site on the internet. OpenShell still
+          blocks private, loopback and link-local addresses, so the cluster&apos;s own services stay
+          out of reach. Prefer listing the domains the agent actually needs.
         </p>
       )}
     </>

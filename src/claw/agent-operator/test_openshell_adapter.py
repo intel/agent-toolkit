@@ -207,13 +207,13 @@ class PolicyTest(unittest.TestCase):
                             for e in proxy["endpoints"]))
         self.assertEqual(proxy["binaries"], [{"path": b} for b in OC.binaries])
 
-    def test_web_allowlist_covers_subdomains_and_never_grants_any_host(self):
+    def test_web_allowlist_covers_subdomains_and_star_is_any_public_host(self):
         a, *_ = _adapter()
         ctx = _ctx(allowlist=["docs.python.org", "*"])
         web = _rules(a, ctx)["network_policies"]["web_fetch"]["endpoints"]
-        self.assertEqual([e["host"] for e in web], ["docs.python.org", "*.docs.python.org"])
-        self.assertEqual(web[0]["ports"], [80, 443])
-        self.assertTrue(any("'*' is not supported" in w for w in ctx.logger.warnings))
+        self.assertEqual([e["host"] for e in web], ["docs.python.org", "**.docs.python.org", "**"])
+        # No allowed_ips: OpenShell keeps private and cluster addresses out of reach.
+        self.assertTrue(all("allowed_ips" not in e and e["ports"] == [80, 443] for e in web))
 
     def test_no_allowlist_means_no_web_rule_and_pypi_can_be_turned_off(self):
         a, *_ = _adapter({"OPENSHELL_PYPI_ENABLED": "false"})
