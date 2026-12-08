@@ -115,15 +115,16 @@ class _Stub:
 
 
 class _Client:
-    def __init__(self, exists=False):
-        self.exists = exists
+    def __init__(self, exists=False, phase=2):
+        self.exists, self.phase = exists, phase  # 2 Ready, 7 Stopped
+        self.failing = ()  # methods that raise
         self._stub = _Stub()
         self.created, self.execs, self.calls = [], [], []
 
     def get(self, name, *, workspace):
         if not self.exists:
             raise _Status("NOT_FOUND")
-        return types.SimpleNamespace(phase=2, conditions=(types.SimpleNamespace(type="Ready", status="True"),))
+        return types.SimpleNamespace(phase=self.phase, conditions=(types.SimpleNamespace(type="Ready", status="True"),))
 
     def create(self, **kw):
         self.created.append(kw)
@@ -132,11 +133,11 @@ class _Client:
         self.execs.append((argv, stdin))
         return types.SimpleNamespace(exit_code=0, stdout="", stderr="")
 
-    def __getattr__(self, name):  # suspend, resume, stop, start, wait_ready, delete
+    def __getattr__(self, name):  # stop, start, wait_ready, wait_stopped, delete
         def call(*args, **kwargs):
             self.calls.append(name)
-            if name in getattr(self, "unavailable", ()):
-                raise _Status("UNIMPLEMENTED")
+            if name in self.failing:
+                raise _Status("UNAVAILABLE")
         return call
 
 
@@ -168,15 +169,21 @@ def _ctx(name="oss", username="vkumar4", skills=("shell", "github"), allowlist=(
 def _adapter(env=None, client=None, workspaces=None, mesh=False, litellm=None):
     k8s = _K8s()
     routes_applied = []
+    client = client or _Client()
+
+    def apply_identity_proxy(name, ns, routes, logger, tool_credentials=None, running=True):
+        routes_applied.append(routes)
+        client.proxy_running = running
+
     core = types.SimpleNamespace(
         k8s=types.SimpleNamespace(client=k8s), tools=lambda: TOOLS, mesh_ambient=mesh,
         identity_proxy_port_base=8901, identity_proxy_port_span=16,
-        apply_identity_proxy=lambda name, ns, routes, logger, tool_credentials=None: routes_applied.append(routes))
+        apply_identity_proxy=apply_identity_proxy,
+        scale_identity_proxy=lambda ns, replicas, logger: client.calls.append(f"proxy={replicas}"))
     cfg = oa.config_from_env({"MODEL_ID": "qwen", "MODEL_PROVIDER": "genai-gateway",
                               "MODEL_BASE_URL": "http://ai-gateway.envoy-gateway-system.svc.cluster.local/v1",
                               "OPENSHELL_MODEL_BASE_URL": LITELLM,
                               "OPENSHELL_SANDBOX_IMAGE": "registry/openclaw-sandbox:1", **(env or {})})
-    client = client or _Client()
     a = oa.OpenShellAdapter(core, cfg, client_factory=lambda: client, litellm=litellm)
     a._workspaces = lambda: workspaces or _Workspaces()
     return a, client, k8s, routes_applied
@@ -765,13 +772,42 @@ class LifecycleTest(unittest.TestCase):
         client.get = lambda name, workspace: (_ for _ in ()).throw(_Status("UNAVAILABLE"))
         self.assertFalse(a.stopped(_ctx()))  # unknown is not stopped
 
-    def test_suspend_and_resume_fall_back_to_stop_and_start(self):
-        client = _Client()
-        client.unavailable = ("suspend", "resume")
-        a, client, *_ = _adapter(client=client)
+    def test_suspend_stops_the_sandbox_then_the_proxy_and_resume_starts_them_in_reverse(self):
+        # OpenShell's stop is agent-sandbox's suspend; its SuspendSandbox is never called.
+        a, client, *_ = _adapter(client=_Client(exists=True))
         a.suspend(_ctx())
+        self.assertEqual(client.calls, ["stop", "wait_stopped", "proxy=0"])
+        client.calls.clear()
+        client.phase = 7
+        a.resume(_ctx())  # the proxy serves before the agent starts calling it
+        self.assertEqual(client.calls, ["proxy=1", "start", "wait_ready"])
+
+    def test_a_retried_suspend_or_resume_does_not_stop_or_start_twice(self):
+        a, client, *_ = _adapter(client=_Client(exists=True, phase=7))
+        a.suspend(_ctx())
+        self.assertEqual(client.calls, ["proxy=0"])
+        client.calls.clear()
+        client.phase = 2
         a.resume(_ctx())
-        self.assertEqual(client.calls, ["suspend", "stop", "resume", "start", "wait_ready"])
+        self.assertEqual(client.calls, ["proxy=1", "wait_ready"])
+
+    def test_a_failed_stop_is_raised_and_leaves_the_proxy_running(self):
+        client = _Client(exists=True)
+        client.failing = ("stop",)
+        a, client, *_ = _adapter(client=client)
+        with self.assertRaises(Exception):
+            a.suspend(_ctx())
+        self.assertNotIn("proxy=0", client.calls)
+
+    def test_a_suspended_agent_gets_its_proxy_applied_with_no_pod(self):
+        a, client, *_ = _adapter(client=_Client(exists=True))
+        ctx = _ctx()
+        ctx.spec["desiredState"] = "Suspended"
+        a.update(ctx)
+        self.assertIs(client.proxy_running, False)
+        ctx.spec["desiredState"] = "Running"
+        a.update(ctx)
+        self.assertIs(client.proxy_running, True)
 
     def test_an_update_restarts_openclaw_without_matching_its_own_shell(self):
         a, client, *_ = _adapter()

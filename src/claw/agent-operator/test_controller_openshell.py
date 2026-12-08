@@ -204,6 +204,43 @@ class StoppedSandboxTest(unittest.TestCase):
         self.assertEqual(sb.starts, 0)
 
 
+class _Suspender:
+    harnesses = {"openclaw": object()}
+
+    def __init__(self, fails=False):
+        self.fails, self.suspends = fails, 0
+
+    def suspend(self, ctx):
+        self.suspends += 1
+        if self.fails:
+            raise RuntimeError("gateway unavailable")
+
+
+class AutoSuspendTest(unittest.TestCase):
+    """The idle timer suspends a running agent, and tries again if the suspend failed."""
+
+    def _tick(self, adapter):
+        use_adapter(self, adapter)
+        patch, logger = Patch(), Logger()
+        idle = (datetime.datetime.now(datetime.timezone.utc)
+                - datetime.timedelta(minutes=C.AUTO_SUSPEND_IDLE_MINUTES + 1)).isoformat()
+        C.auto_idle_suspend(spec("vkumar4"), {"phase": "Running", "lastActivity": idle},
+                            "oss", "user-vkumar4", patch, logger)
+        return patch, logger
+
+    def test_an_idle_agent_is_suspended_and_marked(self):
+        adapter = _Suspender()
+        patch, _ = self._tick(adapter)
+        self.assertEqual(adapter.suspends, 1)
+        self.assertEqual(patch.spec, {"desiredState": "Suspended"})
+        self.assertEqual(patch.status["phase"], "IdleSuspended")
+
+    def test_a_failed_suspend_is_not_marked_so_the_next_tick_tries_again(self):
+        patch, logger = self._tick(_Suspender(fails=True))
+        self.assertEqual((patch.spec, patch.status), ({}, {}))
+        self.assertTrue(any("trying again later" in w for w in logger.warnings))
+
+
 if __name__ == "__main__":
     unittest.main()
 

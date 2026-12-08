@@ -295,6 +295,7 @@ def configure(settings: kopf.OperatorSettings, logger, **_):
     core = types.SimpleNamespace(
         k8s=kubernetes,
         apply_identity_proxy=_apply_identity_proxy,
+        scale_identity_proxy=_scale_identity_proxy,
         tools=_tool_table,
         identity_proxy_port_base=IDENTITY_PROXY_PORT_BASE,
         identity_proxy_port_span=IDENTITY_PROXY_PORT_SPAN,
@@ -551,7 +552,9 @@ def auto_idle_suspend(spec, status, name, namespace, patch, logger, **_):
     try:
         _get_adapter(spec).suspend(AgentContext(name, spec, logger))
     except Exception as e:
-        logger.warning(f"Auto-suspend adapter call failed for '{name}': {e}")
+        # Not marked suspended, so the next tick tries again; marked, nothing would.
+        logger.warning(f"Auto-suspend of '{name}' failed; trying again later: {e}")
+        return
     # Keep desiredState in step so a later desiredState=Running is a real change.
     patch.spec["desiredState"] = "Suspended"
     patch.status.update(phase="IdleSuspended", suspendedAt=_now(), suspendReason="auto-idle")
@@ -1040,14 +1043,14 @@ def _proxy_pod_spec(script, config_map, mount, env, ports, extra_volumes=(), ext
     )
 
 
-def _apply_proxy_workload(ns, name, labels, config_hash, pod_spec, service_ports, logger):
+def _apply_proxy_workload(ns, name, labels, config_hash, pod_spec, service_ports, logger, replicas=1):
     """Deployment + Service for a per-agent proxy; config_hash rolls the pod on a change."""
     c = kubernetes.client
     apps, core = c.AppsV1Api(), c.CoreV1Api()
     deployment = c.V1Deployment(
         metadata=c.V1ObjectMeta(name=name, namespace=ns, labels=labels),
         spec=c.V1DeploymentSpec(
-            replicas=1, selector=c.V1LabelSelector(match_labels=labels),
+            replicas=replicas, selector=c.V1LabelSelector(match_labels=labels),
             template=c.V1PodTemplateSpec(
                 metadata=c.V1ObjectMeta(labels=labels,
                                         annotations={"intel-stack.io/config-hash": config_hash}),
@@ -1064,11 +1067,12 @@ def _apply_proxy_workload(ns, name, labels, config_hash, pod_spec, service_ports
            name, ns, service, logger, f"{name} Service")
 
 
-def _apply_identity_proxy(agent_name, agent_ns, routes, logger, tool_credentials=None):
+def _apply_identity_proxy(agent_name, agent_ns, routes, logger, tool_credentials=None, running=True):
     """Per-agent identity proxy: holds the client secret and attaches the bearer token.
 
     `routes` is {port: {"url", "scope", "credHeaders"?}} from the adapter; `tool_credentials`
-    {file: value} go in their own Secret, replaced every time so a revoked PAT disappears."""
+    {file: value} go in their own Secret, replaced every time so a revoked PAT disappears.
+    A suspended agent (`running` False) keeps the Deployment with no pod."""
     c = kubernetes.client
     core = c.CoreV1Api()
     routes = {int(p): r for p, r in (routes or {}).items()}
@@ -1104,8 +1108,21 @@ def _apply_identity_proxy(agent_name, agent_ns, routes, logger, tool_credentials
     # Routes are bound at startup, so a route change must roll the pod.
     _apply_proxy_workload(agent_ns, IDENTITY_PROXY_NAME, IDENTITY_PROXY_LABELS,
                           hashlib.sha256(routes_json.encode()).hexdigest()[:16], pod_spec,
-                          sorted(routes) or [IDENTITY_PROXY_PORT_BASE], logger)
+                          sorted(routes) or [IDENTITY_PROXY_PORT_BASE], logger,
+                          replicas=1 if running else 0)
     logger.info(f"Applied identity proxy ({len(routes)} route(s)) in '{agent_ns}'")
+
+
+def _scale_identity_proxy(agent_ns, replicas, logger):
+    """No pod while the agent is suspended, one when it runs; a missing proxy is left missing."""
+    try:
+        kubernetes.client.AppsV1Api().patch_namespaced_deployment_scale(
+            IDENTITY_PROXY_NAME, agent_ns, {"spec": {"replicas": replicas}})
+    except kubernetes.client.ApiException as e:
+        if e.status != 404:
+            raise
+        return
+    logger.info(f"Scaled {IDENTITY_PROXY_NAME} in '{agent_ns}' to {replicas}")
 
 
 def _resolver_ip_blocks():

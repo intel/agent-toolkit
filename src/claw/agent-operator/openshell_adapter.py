@@ -156,6 +156,11 @@ def service_host(workspace, sandbox, domain="openshell.localhost"):
     return f"{workspace}--{sandbox}--{SERVICE_NAME}.{domain}"
 
 
+def _running(ctx):
+    """False while the agent is meant to be suspended: its identity proxy then has no pod."""
+    return (ctx.spec or {}).get("desiredState", "Running") != "Suspended"
+
+
 def _status(error):
     """The gRPC status name of a gateway error (the SDK raises grpc.RpcError subclasses)."""
     code = getattr(error, "code", None)
@@ -265,7 +270,8 @@ class OpenShellAdapter:
         _, routes = self._mcp_wiring(ctx)
         # The proxy must serve the ports before the agent is told to call them.
         self.core.apply_identity_proxy(ctx.name, ctx.namespace, routes, ctx.logger,
-                                       tool_credentials=self._tool_credentials(ctx))
+                                       tool_credentials=self._tool_credentials(ctx),
+                                       running=_running(ctx))
         try:
             ref = self.client.get(ctx.name, workspace=ctx.namespace)
             ctx.logger.info(f"OpenShell sandbox '{ctx.name}' exists (phase {ref.phase})")
@@ -282,7 +288,8 @@ class OpenShellAdapter:
         """Network policy and config follow the spec; the filesystem policy is fixed at create."""
         _, routes = self._mcp_wiring(ctx)
         self.core.apply_identity_proxy(ctx.name, ctx.namespace, routes, ctx.logger,
-                                       tool_credentials=self._tool_credentials(ctx))
+                                       tool_credentials=self._tool_credentials(ctx),
+                                       running=_running(ctx))
         self.update_policy(ctx)
         self._write(ctx, self.harness(ctx).config_path, self._config_json(ctx))
         self._exec(ctx, self.harness(ctx).restart)
@@ -347,19 +354,19 @@ class OpenShellAdapter:
             self.client.wait_ready(ctx.name, workspace=ctx.namespace)
             self._seed_files(ctx, ctx.workspace_files)
 
+    # OpenShell's stop is agent-sandbox's suspend (operatingMode: Suspended): the pods go, the
+    # Sandbox and its workspace volume stay. OpenShell's SuspendSandbox is another thing, a
+    # suspend that keeps memory, which its Kubernetes driver does not implement (0.1.10).
     def suspend(self, ctx):
-        try:
-            self.client.suspend(ctx.name, workspace=ctx.namespace)
-        except Exception as e:
-            # Drivers without suspend: a stopped sandbox keeps its workspace volume.
-            ctx.logger.info(f"Suspend of '{ctx.name}' unavailable ({e}); stopping it")
+        if not self.stopped(ctx):
             self.client.stop(ctx.name, workspace=ctx.namespace)
+            self.client.wait_stopped(ctx.name, workspace=ctx.namespace)
+        self.core.scale_identity_proxy(ctx.namespace, 0, ctx.logger)
 
     def resume(self, ctx):
-        try:
-            self.client.resume(ctx.name, workspace=ctx.namespace, restart_if_restore_fails=True)
-        except Exception as e:
-            ctx.logger.info(f"Resume of '{ctx.name}' unavailable ({e}); starting it")
+        # The proxy must serve the ports before the agent calls them.
+        self.core.scale_identity_proxy(ctx.namespace, 1, ctx.logger)
+        if self.stopped(ctx):
             self.client.start(ctx.name, workspace=ctx.namespace)
         self.client.wait_ready(ctx.name, workspace=ctx.namespace)
 

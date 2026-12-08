@@ -93,7 +93,7 @@ The policy applies to the running sandbox, without a restart.
 ```bash
 sx sh -c 'echo kept > /sandbox/.openclaw/workspace/marker.txt'
 kubectl -n user-alice patch agent demo --type merge -p '{"spec":{"desiredState":"Suspended"}}'
-kubectl -n agent-alice-demo get pods                    # no sandbox pods
+kubectl -n agent-alice-demo get pods                    # no pods
 kubectl -n user-alice patch agent demo --type merge -p '{"spec":{"desiredState":"Running"}}'
 kubectl -n user-alice wait agent/demo --for=jsonpath='{.status.phase}'=Running --timeout=5m
 sx cat /sandbox/.openclaw/workspace/marker.txt
