@@ -64,10 +64,6 @@ rules:
   - apiGroups: ["apps"]
     resources: ["deployments/scale"]
     verbs: ["patch"]
-  # A suspend ends once the sandbox pods are gone.
-  - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["list"]
   - apiGroups: ["networking.k8s.io"]
     resources: ["networkpolicies"]
     verbs: ["get", "create", "update"]
