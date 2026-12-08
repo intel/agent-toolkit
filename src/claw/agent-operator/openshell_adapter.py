@@ -783,18 +783,6 @@ class OpenShellAdapter:
         if self.os_cfg["pypi"]:
             rules["pypi"] = {"name": "pypi", "binaries": [{"path": PYTHON}],
                              "endpoints": [_endpoint(h, 443) for h in PYPI_HOSTS]}
-        public = next((e for e in web if "allowed_ips" in e), None)
-        if public:
-            # OpenShell refuses endpoints overlapping the hostless one with other allowed_ips: the
-            # public sites share its ranges, and it leaves the ports of the agent's in-cluster services.
-            inside = {p for k in ("identity_proxy", "agent_services") for e in rules.get(k, {}).get("endpoints", [])
-                      for p in e.get("ports") or [e["port"]]}
-            public["ports"] = [p for p in public["ports"] if p not in inside]
-            for e in web + rules.get("pypi", {}).get("endpoints", []):
-                e["allowed_ips"] = public["allowed_ips"]
-            if not public["ports"]:
-                ctx.logger.warning("webFetchAllowlist '*' grants nothing: the agent's in-cluster services use ports 80 and 443")
-                web.remove(public)
         return json_format.ParseDict({
             "version": 1,
             "filesystem": {"include_workdir": True, "read_only": READ_ONLY_PATHS, "read_write": READ_WRITE_PATHS},

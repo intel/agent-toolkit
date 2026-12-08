@@ -221,18 +221,6 @@ class PolicyTest(unittest.TestCase):
         self.assertFalse(any(map(reach, ["10.233.0.1", "172.17.0.1", "192.168.1.1", "100.64.1.1",
                                          "169.254.169.254", "127.0.0.1", "fd00::1", "::1"])))
 
-    def test_star_shares_its_ranges_with_overlapping_endpoints_and_leaves_in_cluster_ports(self):
-        # OpenShell refuses endpoints that overlap on a port with different allowed_ips.
-        a, *_ = _adapter({"OPENSHELL_AI_GATEWAY_URL": "http://ai-gateway.envoy-gateway-system.svc.cluster.local/v1"})
-        ctx = _ctx(allowlist=["github.com", "*"])
-        ctx.model = {"provider": "ai-gateway"}
-        rules = _rules(a, ctx)["network_policies"]
-        web = rules["web_fetch"]["endpoints"]
-        self.assertEqual(web[-1]["ports"], [443])  # the AI Gateway, in-cluster, is on port 80
-        shared = [e for e in web + rules["pypi"]["endpoints"]]
-        self.assertTrue(all(e["allowed_ips"] == web[-1]["allowed_ips"] for e in shared))
-        self.assertNotIn("allowed_ips", rules["agent_services"]["endpoints"][0])
-
     def test_no_allowlist_means_no_web_rule_and_pypi_can_be_turned_off(self):
         a, *_ = _adapter({"OPENSHELL_PYPI_ENABLED": "false"})
         rules = _rules(a, _ctx())["network_policies"]
