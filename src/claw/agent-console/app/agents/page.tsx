@@ -39,9 +39,9 @@ function phaseDisplay(a: { phase: string; desiredState: string; podReady: boolea
   spinning: boolean;
 } {
   if (a.phase === "Failed") return { label: "Failed", variant: "muted", spinning: false };
-  if (a.desiredState === "Suspended") return { label: a.phase || "IdleSuspended", variant: "warning", spinning: false };
+  if (a.desiredState === "Suspended") return { label: a.phase === "IdleSuspended" ? a.phase : "Suspending", variant: "warning", spinning: a.phase !== "IdleSuspended" };
   if (a.podReady === true) return { label: "Running", variant: "success", spinning: false };
-  const label = a.phase && a.phase !== "Unknown" && a.phase !== "IdleSuspended" ? a.phase : "Starting";
+  const label = a.phase === "IdleSuspended" ? "Resuming" : a.phase && a.phase !== "Unknown" ? a.phase : "Starting";
   return { label, variant: "default", spinning: true };
 }
 function ageOf(ts: string): string {
@@ -90,11 +90,13 @@ export default function AgentsPage() {
     }
   }, []);
 
+  // Every 2s while an agent is changing state, else every 10s.
+  const changing = owned.some((a) => phaseDisplay(a).spinning) || shared.some((a) => phaseDisplay(a).spinning);
   useEffect(() => {
     load();
-    const t = setInterval(load, 10000);
+    const t = setInterval(load, changing ? 2000 : 10000);
     return () => clearInterval(t);
-  }, [load]);
+  }, [load, changing]);
 
   // Every agent, on demand only: each listing is one audit row under the admin's reason.
   async function loadAll() {
