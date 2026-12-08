@@ -23,8 +23,8 @@ claw runs every agent in an OpenShell sandbox, so `claw_enabled: true` turns it 
 
 | Component | Version |
 |---|---|
-| OpenShell Helm charts / images | `0.1.6` (`oci://ghcr.io/nvidia/openshell/helm-chart` and `oci://ghcr.io/nvidia/openshell/openshell-workspace`) |
-| OpenShell CLI (used by the deployment) | `v0.1.6` GitHub release |
+| OpenShell Helm charts / images | `0.1.10` (`oci://quay.io/ai-openshell/charts/openshell` and `oci://quay.io/ai-openshell/charts/openshell-workspace`) |
+| OpenShell CLI (used by the deployment) | `v0.1.10` GitHub release |
 | Workspace mode | `operator`: a workspace is a labeled namespace of the same name |
 | Agent Sandbox | `v1.0.10` (`agent_sandbox_enabled: true`) |
 | GenAI Gateway | LiteLLM as deployed by `auth_provider: "litellm"` (optional; provider is skipped if absent) |
@@ -178,13 +178,13 @@ completed with the current version pins and settings (see [Deployment](#deployme
 ### Version pins in `env/<name>/config.agent-toolkit.yaml`
 
 ```yaml
-openshell_chart_version: "0.1.6"
-openshell_image_tag: "0.1.6"
-openshell_release_tag: "v0.1.6"
+openshell_chart_version: "0.1.10"
+openshell_image_tag: "0.1.10"
+openshell_release_tag: "v0.1.10"
 ```
 
 OpenShell 0.0.x cannot be upgraded in place: delete its sandboxes, uninstall it (see
-[Removal](#removal)), then install 0.1.6.
+[Removal](#removal)), then install 0.1.10.
 
 ### Settings in `env/<name>/config.agent-toolkit.yaml`
 
@@ -275,7 +275,7 @@ kubectl get namespace openshell-sandboxes --show-labels   # openshell.ai/workspa
 
 ### Connect the CLI (admin, control plane)
 
-Install the CLI from the [v0.1.6 release](https://github.com/NVIDIA/OpenShell/releases/tag/v0.1.6), then
+Install the CLI from the [v0.1.10 release](https://github.com/ai-openshell/openshell/releases/tag/v0.1.10), then
 write the certificate files before adding the gateway:
 
 ```bash
@@ -360,7 +360,7 @@ openshell sandbox delete demo
 
 Pass `--from <image>` for your own agent image, and `--policy <file>` to allow additional
 endpoints (see the
-[OpenShell policy reference](https://github.com/NVIDIA/OpenShell/blob/v0.1.6/docs/how-it-works/policies/schema.mdx)).
+[OpenShell policy reference](https://github.com/ai-openshell/openshell/blob/v0.1.10/docs/how-it-works/policies/schema.mdx)).
 
 ---
 
@@ -702,7 +702,7 @@ print(urllib.request.urlopen(req).read().decode())'
 # 4. Admin host: `gateway remove` keeps the client certificate files, so delete them too,
 #    and the CLI the playbook downloaded
 openshell gateway remove eat
-rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/openshell/gateways/eat" ~/.cache/eat/openshell-cli-v0.1.6
+rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/openshell/gateways/eat" ~/.cache/eat/openshell-cli-v0.1.10
 ```
 
 ---
@@ -742,6 +742,6 @@ openshell logs --workspace openshell-sandboxes <sandbox> --source sandbox
 ## References
 
 - [NVIDIA/OpenShell](https://github.com/NVIDIA/OpenShell)
-- [OpenShell v0.1.6 release](https://github.com/NVIDIA/OpenShell/releases/tag/v0.1.6)
+- [OpenShell v0.1.10 release](https://github.com/ai-openshell/openshell/releases/tag/v0.1.10)
 - [Upgrading from 0.0.x](https://github.com/NVIDIA/OpenShell/blob/v0.1.6/docs/upgrade/0-1-0.mdx)
 - [Agent Sandbox in this toolkit](agent-sandbox.md)
