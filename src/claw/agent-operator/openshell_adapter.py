@@ -12,7 +12,6 @@ service route, which only the platform gateway may call (openshell-gateway-ingre
 program is (command, config, port, binaries) comes from the harness, in harness.py.
 """
 import base64
-import ipaddress
 import json
 import os
 import pathlib
@@ -185,39 +184,22 @@ def _endpoint(host, port, protocol=""):
     return ep
 
 
-# What OpenShell counts as internal (openshell-core net.rs is_internal_ip), plus multicast and
-# reserved space: "*" reaches every other address, so never the cluster or the node.
-NON_PUBLIC_RANGES = ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
-                     "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.168.0.0/16", "198.18.0.0/15",
-                     "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/3", "2001:db8::/32"]
+def _web_hosts(allowlist):
+    """spec.webFetchAllowlist as policy hosts: each domain and its subdomains at any depth.
 
-
-def _public_ranges():
-    """Every public IPv4 address and global IPv6 unicast (2000::/3), as CIDRs."""
-    nets = [ipaddress.ip_network("0.0.0.0/0"), ipaddress.ip_network("2000::/3")]
-    for blocked in map(ipaddress.ip_network, NON_PUBLIC_RANGES):
-        same = lambda n: n.version == blocked.version  # noqa: E731
-        nets = [part for n in nets if not (same(n) and n.subnet_of(blocked))
-                for part in (n.address_exclude(blocked) if same(n) and blocked.subnet_of(n) else [n])]
-    return [str(n) for n in sorted(nets, key=lambda n: (n.version, int(n.network_address)))]
-
-
-def _web_endpoints(allowlist):
-    """spec.webFetchAllowlist as policy endpoints on ports 80 and 443: each domain and its
-    subdomains at any depth. OpenShell refuses "*" and "**" as hosts, so "*" (any public site)
-    is a hostless endpoint whose allowed_ips are the public ranges."""
-    hosts, public = [], False
+    "*" is any public site: OpenShell's "**" host, which reaches no private, loopback or
+    link-local address (the cluster's included) while the endpoint sets no allowed_ips."""
+    hosts = []
     for entry in allowlist or []:
         domain = str(entry).strip().lower()
         if domain == "*":
-            public = True
+            hosts.append("**")
         elif domain:
             hosts.append(domain)
             # A wildcard needs at least three labels.
             if domain.count(".") >= 1:
                 hosts.append(f"**.{domain}")
-    return ([{"host": h, "ports": [80, 443]} for h in hosts]
-            + ([{"ports": [80, 443], "allowed_ips": _public_ranges()}] if public else []))
+    return hosts
 
 
 def _url_endpoint(url):
@@ -777,9 +759,10 @@ class OpenShellAdapter:
                 endpoints.append(ep)
         if endpoints:
             rules["agent_services"] = {"name": "agent-services", "binaries": node, "endpoints": endpoints}
-        web = _web_endpoints(ctx.spec.get("webFetchAllowlist"))
+        web = _web_hosts(ctx.spec.get("webFetchAllowlist"))
         if web:
-            rules["web_fetch"] = {"name": "web-fetch-allowlist", "binaries": node, "endpoints": web}
+            rules["web_fetch"] = {"name": "web-fetch-allowlist", "binaries": node,
+                                  "endpoints": [{"host": h, "ports": [80, 443]} for h in web]}
         if self.os_cfg["pypi"]:
             rules["pypi"] = {"name": "pypi", "binaries": [{"path": PYTHON}],
                              "endpoints": [_endpoint(h, 443) for h in PYPI_HOSTS]}

@@ -3,7 +3,6 @@
 """The runtime and the OpenClaw harness: wiring, policy, config, workspace and sandbox lifecycle,
 against fakes."""
 import base64
-import ipaddress
 import json
 import types
 import unittest
@@ -212,14 +211,9 @@ class PolicyTest(unittest.TestCase):
         a, *_ = _adapter()
         ctx = _ctx(allowlist=["docs.python.org", "*"])
         web = _rules(a, ctx)["network_policies"]["web_fetch"]["endpoints"]
-        self.assertEqual([e.get("host") for e in web], ["docs.python.org", "**.docs.python.org", None])
-        self.assertTrue(all(e["ports"] == [80, 443] for e in web))
-        # "*" is hostless (OpenShell refuses "**"), limited to public addresses.
-        public = [ipaddress.ip_network(n) for n in web[2]["allowed_ips"]]
-        reach = lambda ip: any(ipaddress.ip_address(ip) in n for n in public)  # noqa: E731
-        self.assertTrue(all(map(reach, ["8.8.8.8", "93.184.215.14", "2606:4700::1"])))
-        self.assertFalse(any(map(reach, ["10.233.0.1", "172.17.0.1", "192.168.1.1", "100.64.1.1",
-                                         "169.254.169.254", "127.0.0.1", "fd00::1", "::1"])))
+        self.assertEqual([e["host"] for e in web], ["docs.python.org", "**.docs.python.org", "**"])
+        # No allowed_ips: OpenShell keeps private and cluster addresses out of reach.
+        self.assertTrue(all("allowed_ips" not in e and e["ports"] == [80, 443] for e in web))
 
     def test_no_allowlist_means_no_web_rule_and_pypi_can_be_turned_off(self):
         a, *_ = _adapter({"OPENSHELL_PYPI_ENABLED": "false"})
