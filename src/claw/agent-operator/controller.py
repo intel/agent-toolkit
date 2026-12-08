@@ -470,6 +470,7 @@ def on_desired_state(new, old, status, spec, name, namespace, patch, logger, **_
         logger.info(f"Suspending agent '{name}'")
         _get_adapter(spec).suspend(ctx)
         patch.status.update(phase="IdleSuspended", suspendedAt=_now(), suspendReason="manual")
+        _patch_pod_ready(patch, status, False, True)
     elif new == "Running" and phase != "Running":
         logger.info(f"Resuming agent '{name}'")
         _get_adapter(spec).resume(ctx)
@@ -558,6 +559,7 @@ def auto_idle_suspend(spec, status, name, namespace, patch, logger, **_):
     # Keep desiredState in step so a later desiredState=Running is a real change.
     patch.spec["desiredState"] = "Suspended"
     patch.status.update(phase="IdleSuspended", suspendedAt=_now(), suspendReason="auto-idle")
+    _patch_pod_ready(patch, status, False, True)
 
 
 @kopf.timer(API_GROUP, API_VERSION, AGENT_PLURAL, interval=30.0, initial_delay=10.0)
@@ -569,15 +571,45 @@ def pod_readiness(spec, status, name, namespace, patch, logger, **_):
     adapter = _get_adapter(spec)
     ready = adapter.ready(AgentContext(name, spec, logger))
     _restart_stopped(adapter, ready, spec, status, name, patch, logger)
-    conditions = [c for c in (status or {}).get("conditions") or [] if c.get("type") != "PodReady"]
-    current = next((c for c in (status or {}).get("conditions") or [] if c.get("type") == "PodReady"), {})
-    if current.get("status") == ("True" if ready else "False"):
-        return
-    suspended = (spec or {}).get("desiredState") == "Suspended"
-    patch.status["conditions"] = conditions + [{
-        "type": "PodReady", "status": "True" if ready else "False", "lastTransitionTime": _now(),
+    _patch_pod_ready(patch, status, ready, (spec or {}).get("desiredState") == "Suspended")
+
+
+def _patch_pod_ready(patch, status, ready, suspended):
+    conditions = _pod_ready_conditions(status, ready, suspended)
+    if conditions:  # no write while PodReady is unchanged
+        patch.status["conditions"] = conditions
+
+
+def _pod_ready_conditions(status, ready, suspended):
+    """status.conditions with PodReady set to `ready`, or None when it already is."""
+    conditions, want = (status or {}).get("conditions") or [], "True" if ready else "False"
+    if any(c.get("type") == "PodReady" and c.get("status") == want for c in conditions):
+        return None
+    return [c for c in conditions if c.get("type") != "PodReady"] + [{
+        "type": "PodReady", "status": want, "lastTransitionTime": _now(),
         "reason": "Ready" if ready else ("Suspended" if suspended else "NotReady"),
-        "message": "the agent pod is ready" if ready else "the agent pod is not ready"}]
+        "message": f"the agent pod is {'' if ready else 'not '}ready"}]
+
+
+@kopf.on.event("agents.x-k8s.io", "v1beta1", "sandboxes", labels={"openshell.ai/managed-by": "openshell"})
+def on_sandbox_event(type, name, namespace, status, logger, **_):
+    """PodReady follows the agent's Sandbox at once; the pod_readiness timer is the safety net.
+    An agent's Sandbox is named after it, in agent-<username>-<name>; the Agent is in user-<username>."""
+    if type == "DELETED" or not (namespace.startswith("agent-") and namespace.endswith(f"-{name}")):
+        return
+    owner_ns = "user-" + namespace[len("agent-"):-len(name) - 1]
+    api = kubernetes.client.CustomObjectsApi()
+    try:
+        agent = api.get_namespaced_custom_object(API_GROUP, API_VERSION, owner_ns, AGENT_PLURAL, name)
+        ready = any(c.get("type") == "Ready" and c.get("status") == "True" for c in (status or {}).get("conditions") or [])
+        conditions = _pod_ready_conditions(agent.get("status"), ready, agent["spec"].get("desiredState") == "Suspended")
+        if conditions:  # resourceVersion: a concurrent status write wins, and the timer catches up
+            api.patch_namespaced_custom_object_status(API_GROUP, API_VERSION, owner_ns, AGENT_PLURAL, name, {
+                "metadata": {"resourceVersion": agent["metadata"]["resourceVersion"]},
+                "status": {"conditions": conditions}})
+    except kubernetes.client.ApiException as e:
+        if e.status not in (404, 409):
+            raise
 
 
 # A sandbox OpenShell stopped is started again after 30s, then 60s, ... at most 15 minutes apart;

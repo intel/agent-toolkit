@@ -241,6 +241,82 @@ class AutoSuspendTest(unittest.TestCase):
         self.assertTrue(any("trying again later" in w for w in logger.warnings))
 
 
+class _Agents:
+    """CustomObjectsApi stand-in holding one Agent."""
+
+    def __init__(self, agent=None, patch_error=None):
+        self.agent, self.patch_error, self.gets, self.patches = agent, patch_error, [], []
+
+    def get_namespaced_custom_object(self, group, version, ns, plural, name):
+        self.gets.append((ns, name))
+        if self.agent is None:
+            raise ApiException(404)
+        return self.agent
+
+    def patch_namespaced_custom_object_status(self, group, version, ns, plural, name, body):
+        if self.patch_error:
+            raise ApiException(self.patch_error)
+        self.patches.append((ns, name, body))
+
+
+def _ready(value):
+    return {"conditions": [{"type": "Ready", "status": value}]}
+
+
+class PodReadyEventTest(unittest.TestCase):
+    """PodReady follows the agent's Sandbox at once, not on the next 30s timer tick."""
+
+    def _event(self, api, namespace="agent-vkumar4-oss", name="oss", status=_ready("True"), type="MODIFIED"):
+        saved = C.kubernetes.client
+        self.addCleanup(setattr, C.kubernetes, "client", saved)
+        C.kubernetes.client = types.SimpleNamespace(CustomObjectsApi=lambda: api, ApiException=ApiException)
+        C.on_sandbox_event(type=type, name=name, namespace=namespace, status=status, logger=Logger())
+
+    def _agent(self, pod_ready=None, desired="Running"):
+        conditions = [{"type": "IdentityReady", "status": "True"}]
+        if pod_ready:
+            conditions.append({"type": "PodReady", "status": pod_ready})
+        return {"metadata": {"resourceVersion": "7"}, "spec": {"desiredState": desired},
+                "status": {"conditions": conditions}}
+
+    def test_a_ready_sandbox_marks_its_agent_ready_guarded_by_resource_version(self):
+        api = _Agents(self._agent("False"))
+        self._event(api, namespace="agent-a-b-c-oss")  # a username with dashes
+        self.assertEqual(api.gets, [("user-a-b-c", "oss")])
+        (ns, name, body), = api.patches
+        self.assertEqual(body["metadata"], {"resourceVersion": "7"})
+        self.assertEqual([(c["type"], c["status"]) for c in body["status"]["conditions"]],
+                         [("IdentityReady", "True"), ("PodReady", "True")])  # other conditions kept
+
+    def test_an_unchanged_state_writes_nothing(self):
+        api = _Agents(self._agent("True"))
+        self._event(api)
+        self.assertEqual(api.patches, [])
+
+    def test_a_suspended_agent_is_not_ready_for_that_reason(self):
+        api = _Agents(self._agent("True", desired="Suspended"))
+        self._event(api, status=_ready("False"))
+        pod_ready = api.patches[0][2]["status"]["conditions"][-1]
+        self.assertEqual((pod_ready["status"], pod_ready["reason"]), ("False", "Suspended"))
+
+    def test_other_sandboxes_deletions_missing_agents_and_conflicts_are_left_alone(self):
+        api = _Agents(self._agent("False"))
+        self._event(api, namespace="openshell-sandboxes")  # the admin workspace
+        self._event(api, namespace="agent-vkumar4-other")  # not this sandbox's agent namespace
+        self._event(api, type="DELETED")
+        self.assertEqual((api.gets, api.patches), ([], []))
+        self._event(_Agents())  # 404: no Agent
+        self._event(_Agents(self._agent("False"), patch_error=409))  # a concurrent write won
+
+    def test_suspend_clears_pod_ready_with_the_phase(self):
+        patch, logger = Patch(), Logger()
+        use_adapter(self, types.SimpleNamespace(suspend=lambda ctx: None, harnesses={"openclaw": object()}))
+        C.on_desired_state("Suspended", "Running", {"phase": "Running", "conditions": [{"type": "PodReady", "status": "True"}]},
+                           spec("vkumar4", desiredState="Suspended"), "oss", "user-vkumar4", patch, logger)
+        self.assertEqual(patch.status["phase"], "IdleSuspended")
+        self.assertEqual(patch.status["conditions"][-1]["status"], "False")
+
+
 if __name__ == "__main__":
     unittest.main()
 
