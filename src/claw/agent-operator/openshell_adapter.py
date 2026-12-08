@@ -16,6 +16,7 @@ import json
 import os
 import pathlib
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -154,6 +155,11 @@ def _json(value, default):
 def service_host(workspace, sandbox, domain="openshell.localhost"):
     """Host the gateway routes to the sandbox's OpenClaw service."""
     return f"{workspace}--{sandbox}--{SERVICE_NAME}.{domain}"
+
+
+# The agent's pod and its supervisor; the identity proxy is not part of the sandbox.
+SANDBOX_POD_SELECTOR = "openshell.ai/boundary-role in (workload,supervisor)"
+SANDBOX_POD_GONE_SECONDS = 180
 
 
 def _running(ctx):
@@ -362,7 +368,23 @@ class OpenShellAdapter:
         if not self.stopped(ctx):
             self.client.stop(ctx.name, workspace=ctx.namespace)
             self.client.wait_stopped(ctx.name, workspace=ctx.namespace)
+        self._wait_pods_gone(ctx)
         self.core.scale_identity_proxy(ctx.namespace, 0, ctx.logger)
+
+    def _wait_pods_gone(self, ctx, timeout=SANDBOX_POD_GONE_SECONDS, poll=2.0):
+        """Wait out the sandbox pods' shutdown: Stopped comes while they still terminate, and a
+        start while they do makes OpenShell (0.1.10) replace the new pods again and again."""
+        deadline = time.monotonic() + timeout
+        while True:
+            pods = self.k8s.client.CoreV1Api().list_namespaced_pod(
+                ctx.namespace, label_selector=SANDBOX_POD_SELECTOR)
+            if not getattr(pods, "items", None):
+                return
+            if time.monotonic() >= deadline:
+                ctx.logger.warning(f"Sandbox pods of '{ctx.name}' still there after {timeout}s; "
+                                   f"suspended anyway")
+                return
+            time.sleep(poll)
 
     def resume(self, ctx):
         # The proxy must serve the ports before the agent calls them.

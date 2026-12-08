@@ -6,6 +6,7 @@ import base64
 import json
 import types
 import unittest
+from unittest import mock
 import urllib.parse
 
 from google.protobuf import json_format
@@ -787,6 +788,22 @@ class LifecycleTest(unittest.TestCase):
         a.post_create(_ctx())  # Running is reported after this; a suspend before ready is refused
         self.assertEqual(client.calls, ["wait_ready"])
         self.assertEqual(client.execs, [])
+
+    def test_suspend_waits_until_the_sandbox_pods_are_gone(self):
+        a, client, k8s, _ = _adapter(client=_Client(exists=True))
+        left = [["u1", "os-supervisor"], ["os-supervisor"], []]
+        listed = []
+
+        def list_pods(ns, label_selector):
+            listed.append((ns, label_selector))
+            return types.SimpleNamespace(items=left.pop(0))
+        a.k8s = types.SimpleNamespace(client=types.SimpleNamespace(
+            CoreV1Api=lambda: types.SimpleNamespace(list_namespaced_pod=list_pods)))
+        with mock.patch.object(oa.time, "sleep"):
+            a.suspend(_ctx())
+        self.assertEqual(len(listed), 3)
+        self.assertEqual(listed[0], ("agent-vkumar4-oss", "openshell.ai/boundary-role in (workload,supervisor)"))
+        self.assertEqual(client.calls[-1], "proxy=0")  # the proxy goes only after the sandbox
 
     def test_a_retried_suspend_or_resume_does_not_stop_or_start_twice(self):
         a, client, *_ = _adapter(client=_Client(exists=True, phase=7))
