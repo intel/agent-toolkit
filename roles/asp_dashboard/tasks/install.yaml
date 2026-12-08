@@ -1,0 +1,138 @@
+#=========================== begin_copyright_notice ============================
+#
+# Copyright (C) 2026 Intel Corporation
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+#============================ end_copyright_notice =============================
+---
+# The dashboard has no login of its own: only the gateway reaches it, and the gateway
+# signs people in through Keycloak (the platform admin group unless groups are given).
+- name: "asp_dashboard | Names"
+  ansible.builtin.set_fact:
+    _asp_dash_name: "{{ agentsysperf_dashboard_release }}-dashboard"
+    _asp_dash_host: "{{ agentsysperf_dashboard_hostname }}"
+
+- name: "asp_dashboard | Only the gateway reaches the dashboard"
+  ansible.builtin.include_role:
+    name: gateway
+    tasks_from: backend_ingress.yaml
+  vars:
+    gateway_backend_namespace: "{{ agentsysperf_namespace }}"
+    gateway_backend_selector:
+      app.kubernetes.io/name: agentsysperf-dashboard
+      app.kubernetes.io/instance: "{{ agentsysperf_dashboard_release }}"
+    gateway_backend_ports: ["{{ asp_dashboard_port }}"]
+    gateway_backend_policy_name: "{{ _asp_dash_name }}-gateway-only"
+
+- name: "asp_dashboard | Dashboard release"
+  kubernetes.core.helm:
+    name: "{{ agentsysperf_dashboard_release }}"
+    chart_ref: "{{ _asp_repo }}/deploy/dashboard/chart"
+    release_namespace: "{{ agentsysperf_namespace }}"
+    values:
+      fullnameOverride: "{{ _asp_dash_name }}"
+      baseUrlPath: ""
+      ingress:
+        enabled: false
+      persistence:
+        mode: ephemeral
+      postgresql:
+        urlSecret:
+          secretName: asp-pg-dsn
+      envFrom:
+        - configMapRef:
+            name: asp-cluster-env
+        - secretRef:
+            name: asp-langfuse
+            optional: true
+      image:
+        repository: "{{ _asp_dashboard_repository }}"
+        tag: "{{ _asp_dashboard_tag }}"
+        pullPolicy: IfNotPresent
+      nodeSelector: "{{ _asp_node_selector }}"
+      launchEnabled: false
+      launch:
+        jobs:
+          enabled: false
+    wait: true
+    timeout: "{{ asp_dashboard_helm_timeout }}"
+
+- name: "asp_dashboard | Publish {{ _asp_dash_host }}"
+  ansible.builtin.include_role:
+    name: gateway
+    tasks_from: publish.yaml
+  vars:
+    gateway_publish_name: agent-sysperf
+    gateway_publish_namespace: "{{ agentsysperf_namespace }}"
+    gateway_publish_host: "{{ _asp_dash_host }}"
+    gateway_publish_mode: subdomain
+
+- name: "asp_dashboard | Route"
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: gateway.networking.k8s.io/v1
+      kind: HTTPRoute
+      metadata:
+        name: "{{ _asp_dash_name }}"
+        namespace: "{{ agentsysperf_namespace }}"
+        labels:
+          app.kubernetes.io/part-of: agentsysperf
+      spec:
+        parentRefs:
+          - "{{ gateway_publish.parent_ref }}"
+        hostnames:
+          - "{{ _asp_dash_host }}"
+        rules:
+          - matches:
+              - path:
+                  type: PathPrefix
+                  value: /
+            backendRefs:
+              - name: "{{ _asp_dash_name }}"
+                port: "{{ asp_dashboard_port | int }}"
+
+- name: "asp_dashboard | Keycloak client"
+  ansible.builtin.include_role:
+    name: keycloak
+    tasks_from: oidc_client.yaml
+  vars:
+    keycloak_client:
+      id: "{{ agentsysperf_dashboard_oidc_client_id }}"
+      redirect_uris: ["https://{{ _asp_dash_host }}/oauth2/callback"]
+      post_logout_uris: ["https://{{ _asp_dash_host }}/"]
+
+- name: "asp_dashboard | Keycloak client secret"
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: "{{ _asp_dash_name }}-sso"
+        namespace: "{{ agentsysperf_namespace }}"
+      type: Opaque
+      data:
+        client-secret: "{{ keycloak_client_secret | b64encode }}"
+  no_log: true
+
+- name: "asp_dashboard | Sign in at the gateway"
+  ansible.builtin.include_role:
+    name: gateway
+    tasks_from: route_sso.yaml
+  vars:
+    gateway_route_name: "{{ _asp_dash_name }}"
+    gateway_route_namespace: "{{ agentsysperf_namespace }}"
+    gateway_route_policy_name: "{{ _asp_dash_name }}-sso"
+    gateway_sso:
+      issuer: "{{ keycloak_client_issuer }}"
+      issuer_internal: "{{ keycloak_client_issuer_internal }}"
+      client_id: "{{ agentsysperf_dashboard_oidc_client_id }}"
+      client_secret_name: "{{ _asp_dash_name }}-sso"
+      redirect_url: "https://{{ _asp_dash_host }}/oauth2/callback"
+      allowed_groups: "{{ agentsysperf_dashboard_allowed_groups or [keycloak_client_admin_group] }}"
+
+- name: "asp_dashboard | Ready"
+  ansible.builtin.debug:
+    msg: "AgentSysPerf dashboard: https://{{ _asp_dash_host }}/ (Keycloak sign-in)"

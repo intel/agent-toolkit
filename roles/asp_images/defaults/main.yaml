@@ -1,0 +1,10 @@
+#=========================== begin_copyright_notice ============================
+#
+# Copyright (C) 2026 Intel Corporation
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+#============================ end_copyright_notice =============================
+---
+# Shared settings: asp_common/defaults/main.yaml.
+asp_images_dockerfiles: {driver: deploy/driver/Dockerfile, dashboard: deploy/dashboard/Dockerfile}

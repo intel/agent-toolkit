@@ -1,0 +1,56 @@
+#=========================== begin_copyright_notice ============================
+#
+# Copyright (C) 2026 Intel Corporation
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+#============================ end_copyright_notice =============================
+---
+# Multi-node without a registry: one tarball from the build node to every other node.
+- name: "asp_images | distribute | Save on the build node"
+  ansible.builtin.command:
+    argv: >-
+      {{ [_asp_bin[_asp_build_node] ~ '/nerdctl', '--namespace', 'k8s.io', 'save',
+          '-o', _asp_bk_dir ~ '/images-' ~ _asp_image_tag ~ '.tar'] + _asp_images }}
+  delegate_to: "{{ _asp_build_node }}"
+  become: true
+  changed_when: true
+
+- name: "asp_images | distribute | Fetch to this host"
+  ansible.builtin.fetch:
+    src: "{{ _asp_bk_dir }}/images-{{ _asp_image_tag }}.tar"
+    dest: "{{ env_dir | default(playbook_dir) }}/logs/agentsysperf-images-{{ _asp_image_tag }}.tar"
+    flat: true
+  delegate_to: "{{ _asp_build_node }}"
+  become: true
+
+- name: "asp_images | distribute | Directory on each node"
+  ansible.builtin.file:
+    path: "{{ _asp_bk_dir }}"
+    state: directory
+    mode: "0755"
+  delegate_to: "{{ item }}"
+  become: true
+  loop: "{{ _asp_nodes | reject('equalto', _asp_build_node) | list }}"
+
+- name: "asp_images | distribute | Copy to each node"
+  ansible.builtin.copy:
+    src: "{{ env_dir | default(playbook_dir) }}/logs/agentsysperf-images-{{ _asp_image_tag }}.tar"
+    dest: "{{ _asp_bk_dir }}/images-{{ _asp_image_tag }}.tar"
+    mode: "0644"
+  delegate_to: "{{ item }}"
+  become: true
+  loop: "{{ _asp_nodes | reject('equalto', _asp_build_node) | list }}"
+
+- name: "asp_images | distribute | Load on each node"
+  ansible.builtin.command:
+    argv: ["{{ _asp_bin[item] }}/nerdctl", --namespace, k8s.io, load, -i, "{{ _asp_bk_dir }}/images-{{ _asp_image_tag }}.tar"]
+  delegate_to: "{{ item }}"
+  become: true
+  loop: "{{ _asp_nodes | reject('equalto', _asp_build_node) | list }}"
+  changed_when: true
+
+- name: "asp_images | distribute | Drop the local copy"
+  ansible.builtin.file:
+    path: "{{ env_dir | default(playbook_dir) }}/logs/agentsysperf-images-{{ _asp_image_tag }}.tar"
+    state: absent
