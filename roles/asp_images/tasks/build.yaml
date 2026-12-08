@@ -1,0 +1,123 @@
+#=========================== begin_copyright_notice ============================
+#
+# Copyright (C) 2026 Intel Corporation
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+#============================ end_copyright_notice =============================
+---
+# A BuildKit of its own (binaries, config, cache and socket under agentsysperf_host_dir),
+# with a containerd worker in k8s.io so builds land where the kubelet reads images.
+- name: "asp_images | build | Directories"
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ _asp_bk_dir }}"
+    - "{{ _asp_bk_dir }}/bin"
+  delegate_to: "{{ _asp_build_node }}"
+  become: true
+
+- name: "asp_images | build | BuildKit {{ agentsysperf_buildkit_version }}"
+  ansible.builtin.get_url:
+    url: "{{ agentsysperf_buildkit_url }}"
+    dest: "{{ _asp_bk_dir }}/buildkit-{{ agentsysperf_buildkit_version }}.tar.gz"
+    checksum: "sha256:{{ agentsysperf_buildkit_sha256 }}"
+    mode: "0644"
+  delegate_to: "{{ _asp_build_node }}"
+  become: true
+
+- name: "asp_images | build | buildkitd and buildctl"
+  ansible.builtin.unarchive:
+    src: "{{ _asp_bk_dir }}/buildkit-{{ agentsysperf_buildkit_version }}.tar.gz"
+    dest: "{{ _asp_bk_dir }}"
+    remote_src: true
+    include: [bin/buildkitd, bin/buildctl]
+    creates: "{{ _asp_bk_dir }}/bin/buildkitd"
+  delegate_to: "{{ _asp_build_node }}"
+  become: true
+
+- name: "asp_images | build | buildkitd configuration"
+  ansible.builtin.copy:
+    dest: "{{ _asp_bk_dir }}/buildkitd.toml"
+    mode: "0644"
+    content: |
+      root = "{{ _asp_bk_dir }}/buildkit"
+      [grpc]
+        address = ["{{ _asp_bk_sock }}"]
+      [worker.oci]
+        enabled = false
+      [worker.containerd]
+        enabled = true
+        namespace = "k8s.io"
+        [worker.containerd.runtime]
+          name = "io.containerd.runc.v2"
+          options = { BinaryName = "{{ _asp_bin[_asp_build_node] }}/runc" }
+  delegate_to: "{{ _asp_build_node }}"
+  become: true
+  register: _asp_bk_conf
+
+- name: "asp_images | build | buildkitd service"
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/asp-buildkitd.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=BuildKit for AgentSysPerf image builds
+      After=containerd.service
+      Requires=containerd.service
+
+      [Service]
+      {% if http_proxy | default('', true) or https_proxy | default('', true) %}
+      Environment="HTTP_PROXY={{ http_proxy | default('') }}" "HTTPS_PROXY={{ https_proxy | default('') }}" "NO_PROXY={{ no_proxy | default('') }}"
+      {% endif %}
+      ExecStart={{ _asp_bk_dir }}/bin/buildkitd --config {{ _asp_bk_dir }}/buildkitd.toml
+      Restart=on-failure
+  delegate_to: "{{ _asp_build_node }}"
+  become: true
+  register: _asp_bk_unit
+
+- name: "asp_images | build | Start buildkitd"
+  ansible.builtin.systemd_service:
+    name: asp-buildkitd
+    state: "{{ 'restarted' if (_asp_bk_conf is changed or _asp_bk_unit is changed) else 'started' }}"
+    daemon_reload: true
+  delegate_to: "{{ _asp_build_node }}"
+  become: true
+
+- name: "asp_images | build | Context on the build node"
+  ansible.builtin.set_fact:
+    _asp_ctx: >-
+      {{ _asp_repo if (hostvars[_asp_build_node].ansible_connection | default('ssh')) == 'local'
+         else _asp_bk_dir ~ '/src' }}
+
+- name: "asp_images | build | Copy the checkout to the build node"
+  ansible.builtin.copy:
+    src: "{{ _asp_repo }}/"
+    dest: "{{ _asp_bk_dir }}/src/"
+    mode: preserve
+  delegate_to: "{{ _asp_build_node }}"
+  become: true
+  when: _asp_ctx != _asp_repo
+
+- name: "asp_images | build | {{ item.key }}"
+  vars:
+    _proxy_args: >-
+      {{ ['http_proxy', 'https_proxy', 'no_proxy', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY']
+         | zip([http_proxy | default(''), https_proxy | default(''), no_proxy | default('')] * 2)
+         | selectattr('1') | map('join', '=') | map('regex_replace', '^', '--build-arg=') | list }}
+  ansible.builtin.command:
+    argv: >-
+      {{ [_asp_bin[_asp_build_node] ~ '/nerdctl', '--namespace', 'k8s.io', 'build',
+          '--build-arg=AGENTSYSPERF_SOURCE_REF=' ~ _asp_source_ref] + _proxy_args
+         + ['-f', _asp_ctx ~ '/' ~ item.value, '-t', 'agentsysperf-' ~ item.key ~ ':' ~ _asp_image_tag, _asp_ctx] }}
+  environment:
+    PATH: "{{ _asp_bk_dir }}/bin:{{ _asp_bin[_asp_build_node] }}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    BUILDKIT_HOST: "{{ _asp_bk_sock }}"
+  delegate_to: "{{ _asp_build_node }}"
+  become: true
+  loop: "{{ asp_images_dockerfiles | dict2items }}"
+  loop_control:
+    label: "agentsysperf-{{ item.key }}:{{ _asp_image_tag }}"
+  changed_when: true

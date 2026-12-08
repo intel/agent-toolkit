@@ -1,0 +1,59 @@
+#=========================== begin_copyright_notice ============================
+#
+# Copyright (C) 2026 Intel Corporation
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+#============================ end_copyright_notice =============================
+---
+# The raw key is returned once, so the Secret is the record: mint only when it is missing.
+- name: "asp_platform | llm key | Existing Secret"
+  kubernetes.core.k8s_info:
+    kind: Secret
+    namespace: "{{ agentsysperf_sandbox_namespace }}"
+    name: asp-litellm-key
+  register: _asp_key_secret
+  no_log: true
+
+# Minted in the LiteLLM pod, so the master key never leaves it. No team or user: a
+# non-admin key. Aliases outlive Secrets, so the old one is deleted first.
+- name: "asp_platform | llm key | Mint a non-admin key"
+  kubernetes.core.k8s_exec:
+    namespace: "{{ _asp_litellm_ns }}"
+    pod: "{{ _asp_litellm_pods.resources[0].metadata.name }}"
+    container: litellm
+    command: "python -c \"import base64; exec(base64.b64decode('{{ _asp_mint_py | b64encode }}'))\""
+  vars:
+    _asp_mint_py: |
+      import json, os, urllib.error, urllib.request
+      opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+      def call(path, body):
+          req = urllib.request.Request("http://127.0.0.1:4000" + path, json.dumps(body).encode(),
+                                       {"Authorization": "Bearer " + os.environ["PROXY_MASTER_KEY"],
+                                        "Content-Type": "application/json"})
+          return json.load(opener.open(req, timeout=60))
+      try:
+          call("/key/delete", {"key_aliases": ["{{ agentsysperf_llm_key_alias }}"]})
+      except urllib.error.HTTPError as err:
+          if err.code not in (400, 404):
+              raise
+      body = {"key_alias": "{{ agentsysperf_llm_key_alias }}", "metadata": {"cache": {"no-cache": True} } }
+      print(call("/key/generate", body)["key"])
+  register: _asp_key_minted
+  no_log: true
+  when: _asp_key_secret.resources | length == 0 or agentsysperf_rotate_llm_key | bool
+
+- name: "asp_platform | llm key | Store it"
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: asp-litellm-key
+        namespace: "{{ agentsysperf_sandbox_namespace }}"
+      type: Opaque
+      data:
+        OPENAI_API_KEY: "{{ _asp_key_minted.stdout | trim | b64encode }}"
+  no_log: true
+  when: _asp_key_minted is not skipped

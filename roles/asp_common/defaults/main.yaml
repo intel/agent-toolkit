@@ -1,0 +1,52 @@
+#=========================== begin_copyright_notice ============================
+#
+# Copyright (C) 2026 Intel Corporation
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+#============================ end_copyright_notice =============================
+---
+# Shared by the asp_* components (AgentSysPerf, off by default). Settings: env/<env>/config.agent-toolkit.yaml.
+# The AgentSysPerf source (charts, Dockerfiles, Grafana dashboards): agentsysperf_repo_url at
+# agentsysperf_version, cloned into the env; or a checkout of your own in agentsysperf_repo_dir.
+agentsysperf_repo_url: "https://github.com/intel/agentsysperf"
+agentsysperf_version: "v2.0.0rc4"
+agentsysperf_repo_dir: ""
+
+agentsysperf_namespace: "agent-sysperf"
+agentsysperf_sandbox_namespace: "{{ agent_sandbox_namespace | default('agent-sandbox-system') }}"
+
+# build: on the nodes from the AgentSysPerf source | registry: <agentsysperf_registry>/agentsysperf-{driver,dashboard}:<tag>
+agentsysperf_image_source: "build"
+agentsysperf_registry: ""
+agentsysperf_image_tag: ""                 # empty: the checkout's git describe
+agentsysperf_images_rebuild: false
+agentsysperf_build_node: ""                # empty: the first control-plane node
+agentsysperf_buildkit_version: "v0.35.1"
+agentsysperf_buildkit_sha256: "b248c2b91698aafef11818fe8b681dc5e341581f7d5676709ff45ca1f29b0408"
+agentsysperf_buildkit_url: "https://github.com/moby/buildkit/releases/download/{{ agentsysperf_buildkit_version }}/buildkit-{{ agentsysperf_buildkit_version }}.linux-amd64.tar.gz"
+agentsysperf_host_dir: "/var/lib/agentsysperf"
+
+agentsysperf_llm_key_enabled: true
+agentsysperf_llm_key_alias: "agent-sysperf-driver"
+agentsysperf_rotate_llm_key: false
+agentsysperf_llm_model: "{{ llm_services_autodeploy_models | default([], true) | first | default('', true) }}"
+
+agentsysperf_driver_sa: "agentsysperf-driver"
+agentsysperf_driver_node: ""
+agentsysperf_sandbox_nodes: []
+agentsysperf_sandbox_pool: ""
+# How task pods reach the package indexes. direct: themselves, resolving names through
+# agentsysperf_public_nameservers | proxy: through the site proxy in global_config.yaml, by address.
+agentsysperf_task_egress: "direct"
+agentsysperf_public_nameservers: []
+
+agentsysperf_store_database: "aspdb"
+
+agentsysperf_observability_enabled: "{{ observability_enabled | default(true) }}"
+
+agentsysperf_dashboard_enabled: true
+agentsysperf_dashboard_release: "agent-sysperf"
+agentsysperf_dashboard_hostname: "agent-sysperf.{{ base_domain_name | default('inteltoolkits.ai') }}"
+agentsysperf_dashboard_allowed_groups: []
+agentsysperf_dashboard_oidc_client_id: "agentsysperf-dashboard"

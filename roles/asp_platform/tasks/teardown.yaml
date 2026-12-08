@@ -1,0 +1,99 @@
+#=========================== begin_copyright_notice ============================
+#
+# Copyright (C) 2026 Intel Corporation
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+#============================ end_copyright_notice =============================
+---
+# After the labelled objects are gone: what labels cannot take back, and the objects
+# themselves in an env no install labelled. Safe when nothing was installed.
+- name: "asp_platform | teardown | Revoke the gateway key"
+  kubernetes.core.k8s_exec:
+    namespace: "{{ _asp_litellm_ns }}"
+    pod: "{{ _asp_litellm_pods.resources[0].metadata.name }}"
+    container: litellm
+    command: "python -c \"import base64; exec(base64.b64decode('{{ _asp_revoke_py | b64encode }}'))\""
+  vars:
+    _asp_revoke_py: |
+      import json, os, urllib.request
+      opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+      req = urllib.request.Request("http://127.0.0.1:4000/key/delete",
+                                   json.dumps({"key_aliases": ["{{ agentsysperf_llm_key_alias }}"]}).encode(),
+                                   {"Authorization": "Bearer " + os.environ["PROXY_MASTER_KEY"],
+                                    "Content-Type": "application/json"})
+      try:
+          opener.open(req, timeout=60)
+          print("revoked")
+      except Exception as err:
+          print("not revoked: %s" % err)
+  register: _asp_revoke
+  changed_when: "'revoked' == (_asp_revoke.stdout | default('') | trim)"
+  failed_when: false
+  no_log: true
+  when: _asp_has_litellm | bool
+
+- name: "asp_platform | teardown | pgvector"
+  kubernetes.core.k8s_info:
+    kind: Pod
+    namespace: "{{ _asp_pgvector_ns }}"
+    label_selectors: [app.kubernetes.io/name=pgvector]
+    field_selectors: [status.phase=Running]
+  register: _asp_t_pgv
+
+- name: "asp_platform | teardown | pgvector superuser"
+  kubernetes.core.k8s_info:
+    kind: Secret
+    namespace: "{{ _asp_pgvector_ns }}"
+    name: pgvector-credentials
+  register: _asp_t_pgv_secret
+  no_log: true
+
+- name: "asp_platform | teardown | Drop {{ agentsysperf_store_database }}"
+  kubernetes.core.k8s_exec:
+    namespace: "{{ _asp_pgvector_ns }}"
+    pod: "{{ _asp_t_pgv.resources[0].metadata.name }}"
+    command: >-
+      psql -U {{ _asp_t_pgv_secret.resources[0].data.POSTGRES_USER | b64decode }}
+      -d postgres -c "DROP DATABASE IF EXISTS {{ agentsysperf_store_database }} WITH (FORCE)"
+  when:
+    - _asp_t_pgv.resources | default([]) | length > 0
+    - _asp_t_pgv_secret.resources | default([]) | length > 0
+
+- name: "asp_platform | teardown | Driver RBAC release"
+  kubernetes.core.helm:
+    name: asp-runner
+    release_namespace: "{{ agentsysperf_sandbox_namespace }}"
+    state: absent
+    wait: true
+
+- name: "asp_platform | teardown | Contract and Secrets"
+  kubernetes.core.k8s:
+    state: absent
+    api_version: v1
+    kind: "{{ item.kind }}"
+    namespace: "{{ agentsysperf_sandbox_namespace }}"
+    name: "{{ item.name }}"
+  loop:
+    - {kind: ConfigMap, name: asp-cluster-env}
+    - {kind: Secret, name: asp-pg-dsn}
+    - {kind: Secret, name: asp-litellm-key}
+    - {kind: Secret, name: asp-langfuse}
+    - {kind: Secret, name: asp-router-token}
+  loop_control:
+    label: "{{ item.kind }}/{{ item.name }}"
+
+- name: "asp_platform | teardown | Namespace {{ agentsysperf_namespace }}"
+  kubernetes.core.k8s:
+    state: absent
+    api_version: v1
+    kind: Namespace
+    name: "{{ agentsysperf_namespace }}"
+    wait: true
+    wait_timeout: 300
+
+- name: "asp_platform | teardown | Results"
+  ansible.builtin.debug:
+    msg: >-
+      {{ 'Dropped ' ~ agentsysperf_store_database
+         ~ (' and revoked the LiteLLM key alias ' ~ agentsysperf_llm_key_alias if _asp_has_litellm | bool else '') ~ '.' }}

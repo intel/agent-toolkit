@@ -1,0 +1,63 @@
+#=========================== begin_copyright_notice ============================
+#
+# Copyright (C) 2026 Intel Corporation
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+#============================ end_copyright_notice =============================
+---
+# Behind a proxy the task pods may reach it, by address, and nothing else private.
+- name: "asp_platform | runner | Task-pod egress"
+  ansible.builtin.set_fact:
+    _asp_sandbox_egress: >-
+      {{ {'enabled': true,
+          'proxyCidrs': _asp_proxy_ips | map('regex_replace', '$', '/32') | list,
+          'proxyPorts': [_asp_proxy_port | int]}
+         if agentsysperf_task_egress == 'proxy' else {'enabled': false} }}
+
+- name: "asp_platform | runner | Driver ServiceAccount and RBAC (asp-runner)"
+  kubernetes.core.helm:
+    name: asp-runner
+    chart_ref: "{{ _asp_repo }}/deploy/chart"
+    release_namespace: "{{ agentsysperf_sandbox_namespace }}"
+    values:
+      run:
+        enabled: false
+      serviceAccount:
+        name: "{{ agentsysperf_driver_sa }}"
+      persistence:
+        mode: ephemeral
+      rbac:
+        balloonPolicy:
+          enabled: "{{ _asp_nri_owner == 'toolkit' }}"
+      sandboxEgress: "{{ _asp_sandbox_egress }}"
+    wait: true
+    timeout: "{{ asp_platform_helm_timeout }}"
+
+# agent-sandbox v1.x authenticates router calls with a ServiceAccount token (TokenReview,
+# no audience). Until the driver reads its own rotated token, this Secret holds one.
+- name: "asp_platform | runner | Router token for the driver"
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      type: kubernetes.io/service-account-token
+      metadata:
+        name: asp-router-token
+        namespace: "{{ agentsysperf_sandbox_namespace }}"
+        annotations:
+          kubernetes.io/service-account.name: "{{ agentsysperf_driver_sa }}"
+  when: _asp_router_v1 | bool
+
+- name: "asp_platform | runner | Wait for the token"
+  kubernetes.core.k8s_info:
+    kind: Secret
+    namespace: "{{ agentsysperf_sandbox_namespace }}"
+    name: asp-router-token
+  register: _asp_router_token
+  until: (_asp_router_token.resources | first | default({})).data.token is defined
+  retries: 12
+  delay: 5
+  no_log: true
+  when: _asp_router_v1 | bool

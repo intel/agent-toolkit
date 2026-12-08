@@ -1,0 +1,81 @@
+#=========================== begin_copyright_notice ============================
+#
+# Copyright (C) 2026 Intel Corporation
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+#============================ end_copyright_notice =============================
+---
+# Read-only.
+- name: "asp_platform | validate | Contract"
+  kubernetes.core.k8s_info:
+    kind: ConfigMap
+    namespace: "{{ item }}"
+    name: asp-cluster-env
+  loop:
+    - "{{ agentsysperf_sandbox_namespace }}"
+    - "{{ agentsysperf_namespace }}"
+  register: _asp_v_contract
+
+- name: "asp_platform | validate | Secrets and the driver's ServiceAccount"
+  kubernetes.core.k8s_info:
+    kind: "{{ item.kind }}"
+    namespace: "{{ item.ns }}"
+    name: "{{ item.name }}"
+  loop: >-
+    {{ [{'kind': 'Secret', 'ns': agentsysperf_sandbox_namespace, 'name': 'asp-pg-dsn'},
+        {'kind': 'Secret', 'ns': agentsysperf_namespace, 'name': 'asp-pg-dsn'},
+        {'kind': 'ServiceAccount', 'ns': agentsysperf_sandbox_namespace, 'name': agentsysperf_driver_sa}]
+       + ([{'kind': 'Secret', 'ns': agentsysperf_sandbox_namespace, 'name': 'asp-litellm-key'}]
+          if agentsysperf_llm_key_enabled | bool and _asp_has_litellm | bool else [])
+       + ([{'kind': 'Secret', 'ns': agentsysperf_sandbox_namespace, 'name': 'asp-router-token'}] if _asp_router_v1 | bool else []) }}
+  loop_control:
+    label: "{{ item.kind }} {{ item.ns }}/{{ item.name }}"
+  register: _asp_v_objects
+  no_log: true
+
+- name: "asp_platform | validate | Result store"
+  kubernetes.core.k8s_info:
+    kind: Pod
+    namespace: "{{ _asp_pgvector_ns }}"
+    label_selectors: [app.kubernetes.io/name=pgvector]
+    field_selectors: [status.phase=Running]
+  register: _asp_v_pgv
+
+- name: "asp_platform | validate | pgvector superuser"
+  kubernetes.core.k8s_info:
+    kind: Secret
+    namespace: "{{ _asp_pgvector_ns }}"
+    name: pgvector-credentials
+  register: _asp_v_pgv_secret
+  no_log: true
+
+- name: "asp_platform | validate | {{ agentsysperf_store_database }} exists"
+  kubernetes.core.k8s_exec:
+    namespace: "{{ _asp_pgvector_ns }}"
+    pod: "{{ _asp_v_pgv.resources[0].metadata.name }}"
+    command: >-
+      psql -U {{ _asp_v_pgv_secret.resources[0].data.POSTGRES_USER | b64decode }}
+      -d postgres -tAc "SELECT count(*) FROM pg_database WHERE datname='{{ agentsysperf_store_database }}'"
+  register: _asp_v_db
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: _asp_v_pgv.resources | length > 0 and _asp_v_pgv_secret.resources | length > 0
+
+- name: "asp_platform | validate | Report"
+  vars:
+    _contract_ok: >-
+      {{ _asp_v_contract.results | map(attribute='resources') | map('length') | min > 0
+         and (_asp_v_contract.results[0].resources[0].data.AGENTSYSPERF_CONTRACT_VERSION | default('1') | string).split('.') | first == '1' }}
+    _missing: "{{ _asp_v_objects.results | selectattr('resources', 'equalto', []) | map(attribute='item') | map(attribute='name') | list }}"
+    _db_ok: "{{ (_asp_v_db.stdout | default('') | trim) == '1' }}"
+  ansible.builtin.assert:
+    that:
+      - _contract_ok | bool
+      - _missing | length == 0
+      - _db_ok | bool
+    fail_msg: >-
+      AgentSysPerf platform: contract {{ 'ok' if _contract_ok | bool else 'MISSING or another major' }};
+      missing objects {{ _missing }}; result store {{ 'ok' if _db_ok | bool else 'MISSING' }}.
+    success_msg: "AgentSysPerf platform: contract v1 in both namespaces, Secrets, driver RBAC and {{ agentsysperf_store_database }} present."

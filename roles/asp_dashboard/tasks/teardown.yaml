@@ -1,0 +1,91 @@
+#=========================== begin_copyright_notice ============================
+#
+# Copyright (C) 2026 Intel Corporation
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+#============================ end_copyright_notice =============================
+---
+# The portal entry lives in the gateway's ConfigMap, which labels never take back; the
+# rest is here for an env no install labelled. Safe when nothing was installed.
+- name: "asp_dashboard | teardown | Sign-in policy"
+  ansible.builtin.include_role:
+    name: gateway
+    tasks_from: route_sso.yaml
+  vars:
+    gateway_route_name: "{{ agentsysperf_dashboard_release }}-dashboard"
+    gateway_route_namespace: "{{ agentsysperf_namespace }}"
+    gateway_route_policy_name: "{{ agentsysperf_dashboard_release }}-dashboard-sso"
+    gateway_route_state: absent
+
+- name: "asp_dashboard | teardown | Route"
+  kubernetes.core.k8s:
+    state: absent
+    api_version: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    name: "{{ agentsysperf_dashboard_release }}-dashboard"
+    namespace: "{{ agentsysperf_namespace }}"
+  failed_when: false
+
+- name: "asp_dashboard | teardown | Unpublish {{ agentsysperf_dashboard_hostname }}"
+  ansible.builtin.include_role:
+    name: gateway
+    tasks_from: unpublish.yaml
+  vars:
+    gateway_publish_name: agent-sysperf
+    gateway_publish_namespace: "{{ agentsysperf_namespace }}"
+    gateway_publish_host: "{{ agentsysperf_dashboard_hostname }}"
+    gateway_publish_mode: subdomain
+
+- name: "asp_dashboard | teardown | Dashboard release"
+  kubernetes.core.helm:
+    name: "{{ agentsysperf_dashboard_release }}"
+    release_namespace: "{{ agentsysperf_namespace }}"
+    state: absent
+    wait: true
+
+- name: "asp_dashboard | teardown | Gateway-only policy and client secret"
+  kubernetes.core.k8s:
+    state: absent
+    api_version: "{{ item.api }}"
+    kind: "{{ item.kind }}"
+    namespace: "{{ agentsysperf_namespace }}"
+    name: "{{ item.name }}"
+  loop:
+    - {api: networking.k8s.io/v1, kind: NetworkPolicy, name: "{{ agentsysperf_dashboard_release }}-dashboard-gateway-only"}
+    - {api: v1, kind: Secret, name: "{{ agentsysperf_dashboard_release }}-dashboard-sso"}
+  loop_control:
+    label: "{{ item.kind }}/{{ item.name }}"
+
+# The client lives in Keycloak's database, which the platform keeps; its Secret goes with the ownership labels.
+- name: "asp_dashboard | teardown | Keycloak"
+  kubernetes.core.k8s_info:
+    kind: Pod
+    namespace: "{{ keycloak_namespace | default('keycloak') }}"
+    label_selectors: [app=keycloak]
+    field_selectors: [status.phase=Running]
+  register: _asp_t_kc
+
+- name: "asp_dashboard | teardown | Keycloak client {{ agentsysperf_dashboard_oidc_client_id }}"
+  when: _asp_t_kc.resources | default([]) | length > 0
+  block:
+    - name: "asp_dashboard | teardown | Look up the Keycloak client"
+      ansible.builtin.include_role:
+        name: keycloak
+        tasks_from: kcadm.yaml
+      vars:
+        _kc_args: [get, clients, -r, "{{ keycloak_platform_realm }}", -q, "clientId={{ agentsysperf_dashboard_oidc_client_id }}", --fields, id]
+
+    # A fact, not a lazy var: kcadm.yaml replaces _kc_kcadm with the delete's own output.
+    - name: "asp_dashboard | teardown | The client's id"
+      ansible.builtin.set_fact:
+        _asp_t_kc_ids: "{{ _kc_kcadm.stdout | default('[]', true) | from_json | map(attribute='id') | list }}"
+
+    - name: "asp_dashboard | teardown | Delete the Keycloak client"
+      ansible.builtin.include_role:
+        name: keycloak
+        tasks_from: kcadm.yaml
+      vars:
+        _kc_args: [delete, "clients/{{ _asp_t_kc_ids | first }}", -r, "{{ keycloak_platform_realm }}"]
+        _kc_write: true
+      when: _asp_t_kc_ids | length > 0
