@@ -103,8 +103,8 @@ export default function GatewayModelPicker({ initial, onChange }: {
       {selected && !tooSmall(selected) && (
         <Field label="Context size (tokens)" htmlFor="m-context"
           hint={selected.contextWindow
-            ? `The model serves ${selected.contextWindow}; set less to make the agent compact sooner.`
-            : `The gateway does not report this model's size; ${MIN_CONTEXT_WINDOW} is assumed. Set what it serves.`}>
+            ? `From ${MIN_CONTEXT_WINDOW} to ${selected.contextWindow} (what the model serves). Lower makes the agent summarise sooner.`
+            : `At least ${MIN_CONTEXT_WINDOW}. The model's size is unknown: enter what it serves.`}>
           <Input id="m-context" type="number" min={MIN_CONTEXT_WINDOW} max={selected.contextWindow} step={1024}
             value={size} onChange={(e) => choose(gateways, provider, id, e.target.value)} />
         </Field>

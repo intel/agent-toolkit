@@ -4,9 +4,10 @@
 
 import { ReactNode } from "react";
 import { Label } from "@/components/ui/label";
+import InfoTip from "@/components/InfoTip";
 
-// Label + optional hint wrapper for form fields. Keeps spacing/typography
-// consistent so pages don't hand-roll inline styles per field.
+// Label + optional hint wrapper for form fields: the hint, what may be entered, shows on the
+// label's ⓘ. Keeps spacing/typography consistent so pages don't hand-roll styles per field.
 export default function Field({
   label,
   hint,
@@ -21,8 +22,8 @@ export default function Field({
   return (
     <div className="mb-4">
       <Label htmlFor={htmlFor}>{label}</Label>
+      {hint && <InfoTip>{hint}</InfoTip>}
       {children}
-      {hint && <p className="mt-1.5 text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
 }

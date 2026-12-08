@@ -12,9 +12,12 @@ import { cn } from "@/lib/utils";
 import Field from "@/components/Field";
 import FileDrop from "@/components/FileDrop";
 import SecretInput from "@/components/SecretInput";
-import WebFetchAllowlist, { WebFetchAllowlistHint } from "@/components/WebFetchAllowlist";
+import WebFetchAllowlist, {
+  WEB_FETCH_HINT, MODEL_HINT, GITHUB_TOKEN_HINT, TOOLS_DENY_HINT, WORKSPACE_HINT,
+} from "@/components/WebFetchAllowlist";
+import InfoTip from "@/components/InfoTip";
 import { Button, ButtonLink } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { AlertTriangle } from "lucide-react";
@@ -139,7 +142,7 @@ export default function NewAgentPage() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-lg font-semibold">Create agent</h1>
+      <h1 className="text-lg font-semibold">Create agent<InfoTip>You are its owner. It is created in your user-&lt;you&gt; namespace.</InfoTip></h1>
       {error && (
         <div className="flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
           <AlertTriangle size={14} /> {error}
@@ -150,11 +153,7 @@ export default function NewAgentPage() {
           <CardContent className="space-y-4 pt-4">
             <Field
               label="Harness"
-              hint={
-                "The agent program its OpenShell sandbox runs: every connection it opens is checked " +
-                "against the sandbox's policy, the model key never enters it, and code runs in the " +
-                "sandbox itself. Cannot be changed later."
-              }
+              hint="The agent program to run. Only the ones this cluster offers are listed. Cannot be changed later."
             >
               <div className="flex flex-wrap gap-2">
                 {harnesses.map((h) => (
@@ -169,14 +168,8 @@ export default function NewAgentPage() {
               label="Name"
               htmlFor="name"
               hint={
-                "Must start with a lowercase letter, then lowercase letters, digits or '-'. " +
-                "A leading digit is rejected because the name becomes the agent's Kubernetes " +
-                "Service name, which may not start with one." +
-                (!me
-                  ? ""
-                  : maxName > 0
-                    ? ` At most ${maxName} characters (its namespace agent-${me.username}-<name> may have 19).`
-                    : " Your username leaves no room for an agent name.")
+                "Lowercase letters, digits and '-', starting with a letter (e.g. my-agent)." +
+                (!me ? "" : maxName > 0 ? ` At most ${maxName} characters.` : " Your username leaves no room for a name.")
               }
             >
               <Input
@@ -232,6 +225,7 @@ export default function NewAgentPage() {
               {skills.includes(GITHUB_SKILL) && (
                 <div className="mt-3 rounded-md border border-border bg-muted/30 px-3 py-3">
                   <Label htmlFor="gh-token">GitHub PAT (optional)</Label>
+                  <InfoTip>{GITHUB_TOKEN_HINT}</InfoTip>
                   <SecretInput
                     id="gh-token"
                     value={ghToken}
@@ -239,17 +233,13 @@ export default function NewAgentPage() {
                     placeholder="ghp_… / github_pat_… — blank uses the shared cluster-wide token"
                     className="mt-1"
                   />
-                  <p className="mt-1.5 text-xs text-muted-foreground">
-                    Kept in a Secret only the agent&apos;s identity proxy reads; never in the agent itself.
-                    Blank uses the shared token. You can change it later on the agent&apos;s page.
-                  </p>
                 </div>
               )}
             </div>
 
             <Field
               label="Tools denied (optional)"
-              hint={'Tool names or globs (e.g. "github__list_issues", "github__*") this agent may not call.'}
+              hint={TOOLS_DENY_HINT}
             >
               <div className="flex flex-wrap gap-2">
                 {toolsDeny.map((v) => (
@@ -272,38 +262,25 @@ export default function NewAgentPage() {
 
             <Field
               label="Workspace directory (optional)"
-              hint="Persona & rules (AGENTS.md, SOUL.md, IDENTITY.md, TOOLS.md), skills/<name>/SKILL.md, projects/… — seeded into the OpenClaw workspace and loaded at session start."
+              hint={WORKSPACE_HINT}
             >
               <FileDrop onPick={onPickWorkspace} count={Object.keys(workspace).length} names={Object.keys(workspace)} />
             </Field>
 
-            <Field label="web_fetch domain allowlist (optional)">
-              <WebFetchAllowlistHint />
-              <div className="mt-2">
-                <WebFetchAllowlist domains={webFetchAllowlist} onChange={setWebFetchAllowlist} />
-              </div>
+            <Field label="web_fetch domain allowlist (optional)" hint={WEB_FETCH_HINT}>
+              <WebFetchAllowlist domains={webFetchAllowlist} onChange={setWebFetchAllowlist} />
             </Field>
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader>
-            <CardTitle>LLM model</CardTitle>
-            <CardDescription>
-              The sandbox reaches models only through the cluster&apos;s gateways, which hold any key.
-              GenAI Gateway (LiteLLM) applies budgets and the content-safety guardrail; AI Gateway
-              (Envoy) goes to the model directly. The lists show what each gateway serves now.
-            </CardDescription>
+            <CardTitle>LLM model<InfoTip>{MODEL_HINT}</InfoTip></CardTitle>
           </CardHeader>
           <CardContent>
             <GatewayModelPicker onChange={setOsModel} />
           </CardContent>
         </Card>
-
-        <p className="text-xs text-muted-foreground">
-          Owner is set to your signed-in identity automatically. The agent is created in your{" "}
-          <code className="rounded bg-muted px-1 py-0.5">user-&lt;you&gt;</code> namespace.
-        </p>
 
         <div className="flex gap-2">
           <Button type="submit" disabled={busy || !name}>

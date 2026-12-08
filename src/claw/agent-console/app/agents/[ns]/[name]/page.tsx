@@ -8,7 +8,10 @@ import { dirToWorkspace, workspaceSummary } from "@/lib/workspace";
 import FileDrop from "@/components/FileDrop";
 import SecretInput from "@/components/SecretInput";
 import Gated from "@/components/Gated";
-import WebFetchAllowlist, { WebFetchAllowlistHint } from "@/components/WebFetchAllowlist";
+import WebFetchAllowlist, {
+  WEB_FETCH_HINT, MODEL_HINT, GITHUB_TOKEN_HINT, TOOLS_DENY_HINT, WORKSPACE_HINT,
+} from "@/components/WebFetchAllowlist";
+import InfoTip from "@/components/InfoTip";
 import { useRegisteredTools } from "@/lib/useRegisteredTools";
 import { useMe } from "@/lib/useMe";
 import { useAdminRole, askReason, breakGlassHeaders } from "@/lib/breakGlass";
@@ -188,10 +191,7 @@ export default function AgentDetail() {
         {error && adminRole && !bgReason && (
           <div className="space-y-1">
             <Button variant="outline" onClick={readAsAdmin}>Read as {adminRole} (break-glass)</Button>
-            <p className="text-xs text-muted-foreground">
-              If this agent exists but belongs to someone else, your admin role can read it
-              with a reason. The read is audited under your name.
-            </p>
+            <InfoTip>For an agent of someone else: you give a reason, and the read is audited under your name.</InfoTip>
           </div>
         )}
         <ButtonLink variant="outline" href={"/agents"}>← Back</ButtonLink>
@@ -300,8 +300,7 @@ export default function AgentDetail() {
 
       <section className="space-y-2">
         <div>
-          <h2 className="text-base font-semibold">Provisioning workflow</h2>
-          <p className="text-xs text-muted-foreground">Live status of each component the operator provisions (polls every 4s).</p>
+          <h2 className="text-base font-semibold">Provisioning workflow<InfoTip>Live status of each part of the agent, refreshed every 4 seconds.</InfoTip></h2>
         </div>
         <Card>
           <CardContent className="pt-4">
@@ -407,12 +406,7 @@ function ModelEditor({
   return (
     <section className="space-y-2">
       <div>
-        <h2 className="text-base font-semibold">Model</h2>
-        <p className="text-xs text-muted-foreground">
-          The sandbox reaches models only through the cluster&apos;s gateways, which hold any key. GenAI
-          Gateway (LiteLLM) applies budgets and the content-safety guardrail and counts usage per agent;
-          AI Gateway (Envoy) goes to the model directly. The lists show what each gateway serves now.
-        </p>
+        <h2 className="text-base font-semibold">Model<InfoTip>{MODEL_HINT}</InfoTip></h2>
       </div>
       <ErrorBanner error={error} />
       <SuccessNote msg={msg} />
@@ -482,12 +476,7 @@ function GithubTokenEditor({
   return (
     <section className="space-y-2">
       <div>
-        <h2 className="text-base font-semibold">GitHub token</h2>
-        <p className="text-xs text-muted-foreground">
-          Optional — give this agent its OWN GitHub PAT, distinct from every other agent&apos;s.
-          Leave unset to use the shared cluster-wide token (mcp-github-server&apos;s default). The
-          token is stored in a per-agent Secret and never appears here or in the agent resource.
-        </p>
+        <h2 className="text-base font-semibold">GitHub token<InfoTip>{GITHUB_TOKEN_HINT}</InfoTip></h2>
       </div>
       <ErrorBanner error={error} />
       <SuccessNote msg={msg} />
@@ -559,11 +548,7 @@ function SkillsEditor({
   return (
     <section className="space-y-2">
       <div>
-        <h2 className="text-base font-semibold">Skills &amp; MCP tools</h2>
-        <p className="text-xs text-muted-foreground">
-          Edit capabilities on a running agent. Saving re-provisions the backend (the operator
-          re-renders config and rolls the pod), so changes go live.
-        </p>
+        <h2 className="text-base font-semibold">Skills &amp; MCP tools<InfoTip>Turn skills and tools on or off. Saving restarts the agent.</InfoTip></h2>
       </div>
       <ErrorBanner error={error} />
       <SuccessNote msg={msg} />
@@ -668,8 +653,7 @@ function WebFetchAllowlistEditor({
   return (
     <section className="space-y-2">
       <div>
-        <h2 className="text-base font-semibold">web_fetch domain allowlist</h2>
-        <WebFetchAllowlistHint />
+        <h2 className="text-base font-semibold">web_fetch domain allowlist<InfoTip>{WEB_FETCH_HINT}</InfoTip></h2>
       </div>
       <ErrorBanner error={error} />
       <SuccessNote msg={msg} />
@@ -727,11 +711,7 @@ function ToolsDenyEditor({
   return (
     <section className="space-y-2">
       <div>
-        <h2 className="text-base font-semibold">Tools denied on this agent</h2>
-        <p className="text-xs text-muted-foreground">
-          Tool names or globs (e.g. <code className="rounded bg-muted px-1 py-0.5">github__list_issues</code>,{" "}
-          <code className="rounded bg-muted px-1 py-0.5">github__*</code>) this agent may not call, on top of its skills.
-        </p>
+        <h2 className="text-base font-semibold">Tools denied on this agent<InfoTip>{TOOLS_DENY_HINT}</InfoTip></h2>
       </div>
       <ErrorBanner error={error} />
       <SuccessNote msg={msg} />
@@ -816,12 +796,7 @@ function WorkspaceEditor({
   return (
     <section className="space-y-2">
       <div>
-        <h2 className="text-base font-semibold">Workspace files</h2>
-        <p className="text-xs text-muted-foreground">
-          Files seeded into the agent&apos;s OpenClaw workspace (AGENTS.md, SOUL.md, TOOLS.md,
-          skills/&lt;name&gt;/SKILL.md, projects/…). Uploading a folder replaces the current set.
-          Saving rolls the pod and re-seeds the files.
-        </p>
+        <h2 className="text-base font-semibold">Workspace files<InfoTip>{WORKSPACE_HINT} Uploading a folder replaces the current files; saving restarts the agent.</InfoTip></h2>
       </div>
       <ErrorBanner error={error} />
       <SuccessNote msg={msg} />
@@ -908,10 +883,7 @@ function SharePanel({
   return (
     <section className="space-y-2">
       <div>
-        <h2 className="text-base font-semibold">Share access</h2>
-        <p className="text-xs text-muted-foreground">
-          Give another user time-limited access. Sharing never transfers ownership.
-        </p>
+        <h2 className="text-base font-semibold">Share access<InfoTip>Give another user access for a limited time. You stay the owner.</InfoTip></h2>
       </div>
       <ErrorBanner error={error} />
 
@@ -952,10 +924,7 @@ function SharePanel({
                   <CheckboxRow key={c} checked={caps.includes(c)} onChange={() => toggle(caps, setCaps, c)}>{c}</CheckboxRow>
                 ))}
               </div>
-              <p className="mt-2 text-xs text-muted-foreground">
-                <strong>converse</strong> = chat with the agent and open its dashboard. Revoking a
-                grant ends access within a minute.
-              </p>
+              <InfoTip><strong>converse</strong>: chat with the agent and open its dashboard. Revoking ends access within a minute.</InfoTip>
             </div>
 
 

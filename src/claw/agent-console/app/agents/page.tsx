@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { Card, CardContent } from "@/components/ui/card";
 import { AlertTriangle, PawPrint, RefreshCw, ShieldAlert } from "lucide-react";
+import InfoTip from "@/components/InfoTip";
 
 interface AgentRow {
   name: string;
@@ -296,10 +297,8 @@ export default function AgentsPage() {
           <div>
             <h2 className="text-base font-semibold">
               Shared with me <span className="text-sm font-normal text-muted-foreground">({shared.length})</span>
+              <InfoTip>Agents other users shared with you, for a limited time and limited actions.</InfoTip>
             </h2>
-            <p className="text-xs text-muted-foreground">
-              Agents another user has shared with you (scoped, time-boxed).
-            </p>
           </div>
           <Table>
             <TableHeader>
@@ -329,13 +328,10 @@ export default function AgentsPage() {
                 All agents
                 <Badge variant="warning">{adminRole}</Badge>
                 {all && <span className="text-sm font-normal text-muted-foreground">({all.length})</span>}
+                <InfoTip>Every agent, including other people&apos;s. Each read and action is audited with your
+                  name and the reason you give. Not refreshed automatically.</InfoTip>
               </h2>
-              <p className="text-xs text-muted-foreground">
-                Break-glass: every agent in the realm, including other people&apos;s. Each
-                read and each action is written to the audit log with your name and the
-                reason you give. Not refreshed automatically — one click, one audit row.
-                {allAt && <> Taken at {allAt}.</>}
-              </p>
+              {allAt && <p className="text-xs text-muted-foreground">Taken at {allAt}.</p>}
             </div>
             <Button variant="outline" size="sm" disabled={!!busy} onClick={loadAll}>
               {all ? "Re-read" : "List all agents"}

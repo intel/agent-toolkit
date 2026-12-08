@@ -8,23 +8,19 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
-// One copy of the explanation, so the create form and the detail page can't
-// describe the same field differently.
-export function WebFetchAllowlistHint() {
-  return (
-    <p className="text-xs text-muted-foreground">
-      Sites this agent may reach on the internet (ports 80 and 443), for its web_fetch tool.{" "}
-      <strong>Until you add one, it reaches nothing</strong>: OpenShell, which supervises the
-      sandbox, refuses every connection its policy does not allow, and this list is that policy.
-      Adding a domain (e.g.{" "}
-      <code className="rounded bg-muted px-1 py-0.5">github.com</code>) also allows its subdomains
-      (e.g. <code className="rounded bg-muted px-1 py-0.5">api.github.com</code>) — no separate entry
-      needed, at any depth. Every site (<code className="rounded bg-muted px-1 py-0.5">*</code>) or a whole
-      top-level domain (<code className="rounded bg-muted px-1 py-0.5">*.com</code>) cannot be allowed:
-      OpenShell reaches only the sites its policy names. Changes apply at once, without a restart.
-    </p>
-  );
-}
+// One copy of each explanation, so the create form and the detail page can't describe the
+// same field differently: what may be entered, and what may not.
+export const WEB_FETCH_HINT =
+  "Websites the agent may open, e.g. github.com (its subdomains are included). Empty: no internet. " +
+  "Not allowed: * , *.com, IP addresses or URLs. Changes apply at once.";
+export const MODEL_HINT =
+  "A gateway and one of the models it serves now. GenAI Gateway (LiteLLM) adds budgets and the " +
+  "safety filter; AI Gateway goes to the model directly.";
+export const GITHUB_TOKEN_HINT =
+  "Optional: a GitHub token for this agent only. Blank uses the shared token. It is stored as a " +
+  "secret and never shown again.";
+export const TOOLS_DENY_HINT = "Tool names or patterns the agent may not call, e.g. github__list_issues or github__*.";
+export const WORKSPACE_HINT = "A folder of files the agent starts with, e.g. AGENTS.md, SOUL.md, skills/<name>/SKILL.md.";
 
 // As the API checks: a domain of two or more labels, the last not a number. OpenShell refuses
 // "*", "**" and wildcard top-level domains; "*.x.com" is x.com, whose subdomains come with it.
