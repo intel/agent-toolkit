@@ -92,8 +92,10 @@ spec:
                       type: integer
                       minimum: 0
                       description: >-
-                        The model's context size in tokens, as its gateway reports it; 0 or unset
-                        uses the cluster model's size for that model and OpenClaw's default otherwise.
+                        The context size OpenClaw plans for, in tokens: the console sets the size
+                        the gateway reports, and the owner may lower it or set it for a model of
+                        unknown size. Capped at what the model serves; 0 or unset uses the cluster
+                        model's setting, else the served size, else 32768.
                 modelSecretRef:
                   type: string
                   description: >-

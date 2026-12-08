@@ -4,6 +4,7 @@
 
 import { useEffect, useState } from "react";
 import Field from "@/components/Field";
+import { Input } from "@/components/ui/input";
 
 // GET /api/models: the gateways an agent may use and the chat models each serves, live.
 interface GatewayModel { id: string; contextWindow?: number }
@@ -21,10 +22,18 @@ function sizeLabel(m: GatewayModel): string {
   return ` · ${Math.round(m.contextWindow / 1024)}k context${tooSmall(m) ? ", too small for agents" : ""}`;
 }
 
-/** Provider and model dropdowns for an agent. Starts on `initial` when the gateway still
- *  serves it, else on the first gateway with the cluster default model. */
+/** Why `size` cannot be the agent's context size for `m`, or "". */
+function sizeProblem(size: number, m?: GatewayModel): string {
+  if (!Number.isInteger(size) || size < MIN_CONTEXT_WINDOW) return `at least ${MIN_CONTEXT_WINDOW} tokens`;
+  return m?.contextWindow && size > m.contextWindow ? `at most ${m.contextWindow}, what the model serves` : "";
+}
+
+/** Provider and model dropdowns for an agent, and its context size: the model's own when the
+ *  gateway reports it, else the assumed minimum; the owner may lower it, or set it for a model
+ *  of unknown size. Starts on `initial` when the gateway still serves it, else on the first
+ *  gateway with the cluster default model. */
 export default function GatewayModelPicker({ initial, onChange }: {
-  initial?: { provider?: string; id?: string };
+  initial?: { provider?: string; id?: string; contextWindow?: number };
   onChange: (choice: ModelChoice | undefined) => void;
 }) {
   const [gateways, setGateways] = useState<Gateway[] | null>(null);
@@ -32,13 +41,20 @@ export default function GatewayModelPicker({ initial, onChange }: {
   const [error, setError] = useState("");
   const [provider, setProvider] = useState("");
   const [id, setId] = useState("");
+  const [size, setSize] = useState("");
 
-  const pick = (gws: Gateway[], p: string, m: string) => {
-    const g = gws.find((x) => x.name === p);
-    const model = g?.models.find((x) => x.id === m && !tooSmall(x));
+  const choose = (gws: Gateway[], p: string, m: string, text: string) => {
+    const model = gws.find((x) => x.name === p)?.models.find((x) => x.id === m && !tooSmall(x));
     setProvider(p);
     setId(m);
-    onChange(g && model ? { provider: p, id: m, ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}) } : undefined);
+    setSize(text);
+    onChange(model && !sizeProblem(Number(text), model) ? { provider: p, id: m, contextWindow: Number(text) } : undefined);
+  };
+  // A new model starts on its own size; the agent's current model on the size it has.
+  const pick = (gws: Gateway[], p: string, m: string) => {
+    const model = gws.find((x) => x.name === p)?.models.find((x) => x.id === m);
+    const kept = p === initial?.provider && m === initial?.id ? initial?.contextWindow : undefined;
+    choose(gws, p, m, String(kept || model?.contextWindow || MIN_CONTEXT_WINDOW));
   };
   const firstModel = (g: Gateway | undefined, dflt: string) =>
     g?.models.some((m) => m.id === dflt && !tooSmall(m)) ? dflt : g?.models.find((m) => !tooSmall(m))?.id ?? "";
@@ -61,6 +77,7 @@ export default function GatewayModelPicker({ initial, onChange }: {
   }, []);
 
   const gateway = gateways?.find((g) => g.name === provider);
+  const selected = gateway?.models.find((m) => m.id === id);
   if (error) return <p className="text-xs text-destructive">Could not load models: {error}</p>;
   if (!gateways) return <p className="text-xs text-muted-foreground">Loading models…</p>;
   return (
@@ -83,10 +100,17 @@ export default function GatewayModelPicker({ initial, onChange }: {
           </select>
         </Field>
       </div>
-      {gateway?.models.find((m) => m.id === id && !m.contextWindow) && (
-        <p className="text-xs text-muted-foreground">
-          The gateway does not report this model&apos;s context size; the agent assumes {MIN_CONTEXT_WINDOW} tokens.
-        </p>
+      {selected && !tooSmall(selected) && (
+        <Field label="Context size (tokens)" htmlFor="m-context"
+          hint={selected.contextWindow
+            ? `The model serves ${selected.contextWindow}; set less to make the agent compact sooner.`
+            : `The gateway does not report this model's size; ${MIN_CONTEXT_WINDOW} is assumed. Set what it serves.`}>
+          <Input id="m-context" type="number" min={MIN_CONTEXT_WINDOW} max={selected.contextWindow} step={1024}
+            value={size} onChange={(e) => choose(gateways, provider, id, e.target.value)} />
+        </Field>
+      )}
+      {selected && !tooSmall(selected) && sizeProblem(Number(size), selected) && (
+        <p className="text-xs text-destructive">The context size must be {sizeProblem(Number(size), selected)}.</p>
       )}
       {gateway?.models.find((m) => m.id === id && tooSmall(m)) && (
         <p className="text-xs text-destructive">

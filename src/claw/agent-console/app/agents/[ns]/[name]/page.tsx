@@ -375,13 +375,14 @@ function Kv({ k, v }: { k: string; v: React.ReactNode }) {
 function ModelEditor({
   ns, name, model, reload,
 }: {
-  ns: string; name: string; model: { provider?: string; id?: string }; reload: () => void;
+  ns: string; name: string; model: { provider?: string; id?: string; contextWindow?: number }; reload: () => void;
 }) {
   const [choice, setChoice] = useState<ModelChoice | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [msg, setMsg] = useState("");
-  const unchanged = choice?.provider === model.provider && choice?.id === model.id;
+  const unchanged = choice?.provider === model.provider && choice?.id === model.id
+    && choice?.contextWindow === model.contextWindow;
 
   async function save() {
     if (!choice) return;
