@@ -32,7 +32,7 @@ interface SharedRow extends AgentRow {
   grantExpiresAt: string;
 }
 
-// podReady (the operator's PodReady condition) tracks start-up; the phase alone does not.
+// Green needs both: PodReady (the pod answers now) and phase Running (a resume is done, so it holds).
 function phaseDisplay(a: { phase: string; desiredState: string; podReady: boolean | null }): {
   label: string;
   variant: "success" | "warning" | "default" | "muted";
@@ -40,7 +40,7 @@ function phaseDisplay(a: { phase: string; desiredState: string; podReady: boolea
 } {
   if (a.phase === "Failed") return { label: "Failed", variant: "muted", spinning: false };
   if (a.desiredState === "Suspended") return { label: a.phase === "IdleSuspended" ? a.phase : "Suspending", variant: "warning", spinning: a.phase !== "IdleSuspended" };
-  if (a.podReady === true) return { label: "Running", variant: "success", spinning: false };
+  if (a.podReady === true && a.phase === "Running") return { label: "Running", variant: "success", spinning: false };
   const label = a.phase === "IdleSuspended" ? "Resuming" : a.phase && a.phase !== "Unknown" ? a.phase : "Starting";
   return { label, variant: "default", spinning: true };
 }

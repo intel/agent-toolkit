@@ -6,6 +6,7 @@ import base64
 import json
 import types
 import unittest
+from unittest import mock
 import urllib.parse
 
 from google.protobuf import json_format
@@ -779,7 +780,8 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(client.calls, ["stop", "wait_stopped", "proxy=0"])
         client.calls.clear()
         client.phase = 7
-        a.resume(_ctx())  # the proxy serves before the agent starts calling it
+        with mock.patch.object(oa.time, "sleep"):
+            a.resume(_ctx())  # the proxy serves before the agent starts calling it
         self.assertEqual(client.calls, ["proxy=1", "start", "wait_ready"])
 
     def test_creation_waits_for_the_sandbox_even_with_no_files_to_seed(self):
@@ -794,8 +796,20 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(client.calls, ["proxy=0"])
         client.calls.clear()
         client.phase = 2
-        a.resume(_ctx())
+        with mock.patch.object(oa.time, "sleep"):
+            a.resume(_ctx())
         self.assertEqual(client.calls, ["proxy=1", "wait_ready"])
+
+    def test_a_resume_is_done_only_once_the_sandbox_stays_ready(self):
+        a, client, *_ = _adapter(client=_Client(exists=True))
+        held = iter([False, False, True])  # replaced twice, then it holds
+        with mock.patch.object(oa.time, "sleep") as sleep, mock.patch.object(a, "ready", lambda ctx: next(held)):
+            a.resume(_ctx())
+        self.assertEqual(client.calls.count("wait_ready"), 3)
+        sleep.assert_called_with(oa.RESUME_HOLD_SECONDS)
+        with mock.patch.object(oa.time, "sleep"), mock.patch.object(a, "ready", lambda ctx: False):
+            with self.assertRaises(RuntimeError):  # never holds: kopf retries, the phase stays suspended
+                a.resume(_ctx())
 
     def test_a_failed_stop_is_raised_and_leaves_the_proxy_running(self):
         client = _Client(exists=True)

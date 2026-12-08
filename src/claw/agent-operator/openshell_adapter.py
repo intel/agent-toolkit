@@ -16,6 +16,7 @@ import json
 import os
 import pathlib
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -154,6 +155,11 @@ def _json(value, default):
 def service_host(workspace, sandbox, domain="openshell.localhost"):
     """Host the gateway routes to the sandbox's OpenClaw service."""
     return f"{workspace}--{sandbox}--{SERVICE_NAME}.{domain}"
+
+
+# A resume is done once the sandbox stays Ready this long: OpenShell 0.1.10 replaces the pods of a
+# quick resume a few times, about 24s apart, each briefly Ready.
+RESUME_HOLD_SECONDS, RESUME_HOLD_TRIES = 15, 8
 
 
 def _running(ctx):
@@ -369,7 +375,12 @@ class OpenShellAdapter:
         self.core.scale_identity_proxy(ctx.namespace, 1, ctx.logger)
         if self.stopped(ctx):
             self.client.start(ctx.name, workspace=ctx.namespace)
-        self.client.wait_ready(ctx.name, workspace=ctx.namespace)
+        for _ in range(RESUME_HOLD_TRIES):
+            self.client.wait_ready(ctx.name, workspace=ctx.namespace)
+            time.sleep(RESUME_HOLD_SECONDS)
+            if self.ready(ctx):
+                return
+        raise RuntimeError(f"the sandbox of '{ctx.name}' does not stay ready; kopf retries the resume")
 
     def delete(self, ctx):
         """Sandbox, provider and workspace record; the operator deletes the namespace."""
