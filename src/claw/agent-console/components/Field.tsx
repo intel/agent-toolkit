@@ -21,8 +21,11 @@ export default function Field({
 }) {
   return (
     <div className="mb-4">
-      <Label htmlFor={htmlFor}>{label}</Label>
-      {hint && <InfoTip>{hint}</InfoTip>}
+      {/* The label is a block: the ⓘ shares its row instead of dropping below it. */}
+      <div className="mb-1.5 flex items-center">
+        <Label htmlFor={htmlFor} className="mb-0">{label}</Label>
+        {hint && <InfoTip>{hint}</InfoTip>}
+      </div>
       {children}
     </div>
   );

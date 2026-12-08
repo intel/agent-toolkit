@@ -189,7 +189,7 @@ export default function AgentDetail() {
         {error ? <ErrorBanner error={error} /> : <p className="text-sm text-muted-foreground">Loading…</p>}
         {/* Same 404 whether the agent is missing or not theirs; an admin may retry with a reason. */}
         {error && adminRole && !bgReason && (
-          <div className="space-y-1">
+          <div className="flex items-center">
             <Button variant="outline" onClick={readAsAdmin}>Read as {adminRole} (break-glass)</Button>
             <InfoTip>For an agent of someone else: you give a reason, and the read is audited under your name.</InfoTip>
           </div>
@@ -918,13 +918,15 @@ function SharePanel({
             </div>
 
             <div>
-              <Label>Capabilities</Label>
+              <div className="mb-1.5 flex items-center">
+                <Label className="mb-0">Capabilities</Label>
+                <InfoTip><strong>converse</strong>: chat with the agent and open its dashboard. Revoking ends access within a minute.</InfoTip>
+              </div>
               <div className="flex flex-wrap gap-2">
                 {CAPS.map((c) => (
                   <CheckboxRow key={c} checked={caps.includes(c)} onChange={() => toggle(caps, setCaps, c)}>{c}</CheckboxRow>
                 ))}
               </div>
-              <InfoTip><strong>converse</strong>: chat with the agent and open its dashboard. Revoking ends access within a minute.</InfoTip>
             </div>
 
 

@@ -224,8 +224,10 @@ export default function NewAgentPage() {
               </div>
               {skills.includes(GITHUB_SKILL) && (
                 <div className="mt-3 rounded-md border border-border bg-muted/30 px-3 py-3">
-                  <Label htmlFor="gh-token">GitHub PAT (optional)</Label>
-                  <InfoTip>{GITHUB_TOKEN_HINT}</InfoTip>
+                  <div className="mb-1.5 flex items-center">
+                    <Label htmlFor="gh-token" className="mb-0">GitHub PAT (optional)</Label>
+                    <InfoTip>{GITHUB_TOKEN_HINT}</InfoTip>
+                  </div>
                   <SecretInput
                     id="gh-token"
                     value={ghToken}
