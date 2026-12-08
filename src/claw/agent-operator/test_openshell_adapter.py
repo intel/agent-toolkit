@@ -207,13 +207,15 @@ class PolicyTest(unittest.TestCase):
                             for e in proxy["endpoints"]))
         self.assertEqual(proxy["binaries"], [{"path": b} for b in OC.binaries])
 
-    def test_web_allowlist_covers_subdomains_at_any_depth_and_never_grants_any_host(self):
+    def test_web_allowlist_covers_subdomains_at_any_depth_and_skips_what_is_no_domain(self):
         a, *_ = _adapter()
-        ctx = _ctx(allowlist=["docs.python.org", "*"])
+        bad = ["*", "*.com", "com", "10.0.0.1", "https://x.org/a", "a..b.com"]
+        ctx = _ctx(allowlist=[" Docs.Python.org. ", "*.github.com", "docs.python.org", *bad])
         web = _rules(a, ctx)["network_policies"]["web_fetch"]["endpoints"]
-        self.assertEqual([e["host"] for e in web], ["docs.python.org", "**.docs.python.org"])
+        self.assertEqual([e["host"] for e in web],
+                         ["docs.python.org", "**.docs.python.org", "github.com", "**.github.com"])
         self.assertTrue(all(e["ports"] == [80, 443] for e in web))
-        self.assertTrue(any("'*' is not supported" in w for w in ctx.logger.warnings))
+        self.assertEqual(sum("is not a domain" in w for w in ctx.logger.warnings), len(bad))
 
     def test_no_allowlist_means_no_web_rule_and_pypi_can_be_turned_off(self):
         a, *_ = _adapter({"OPENSHELL_PYPI_ENABLED": "false"})

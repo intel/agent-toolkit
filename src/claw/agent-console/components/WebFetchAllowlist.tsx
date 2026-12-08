@@ -19,22 +19,37 @@ export function WebFetchAllowlistHint() {
       Adding a domain (e.g.{" "}
       <code className="rounded bg-muted px-1 py-0.5">github.com</code>) also allows its subdomains
       (e.g. <code className="rounded bg-muted px-1 py-0.5">api.github.com</code>) — no separate entry
-      needed. Every site (<code className="rounded bg-muted px-1 py-0.5">*</code>) cannot be allowed:
-      OpenShell reaches only the hosts its policy names. Changes apply at once, without a restart.
+      needed, at any depth. Every site (<code className="rounded bg-muted px-1 py-0.5">*</code>) or a whole
+      top-level domain (<code className="rounded bg-muted px-1 py-0.5">*.com</code>) cannot be allowed:
+      OpenShell reaches only the sites its policy names. Changes apply at once, without a restart.
     </p>
   );
 }
+
+// As the API checks: a domain of two or more labels, the last not a number. OpenShell refuses
+// "*", "**" and wildcard top-level domains; "*.x.com" is x.com, whose subdomains come with it.
+const DOMAIN_RE = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/;
+const asDomain = (raw: string) => {
+  const d = raw.trim().toLowerCase().replace(/\.$/, "").replace(/^\*\*?\./, "");
+  return DOMAIN_RE.test(d) ? d : undefined;
+};
 
 export default function WebFetchAllowlist({
   domains, onChange,
 }: { domains: string[]; onChange: (next: string[]) => void }) {
   const [d, setD] = useState("");
+  const [problem, setProblem] = useState("");
 
   function add(raw: string) {
-    // Lowercased and trimmed, as the proxy compares lowercase hosts.
-    const v = raw.trim().toLowerCase();
-    if (!v || domains.includes(v)) return;
-    onChange([...domains, v]);
+    if (!raw.trim()) return;
+    const v = asDomain(raw);
+    if (!v) {
+      setProblem(`'${raw.trim()}' is not a domain such as github.com. Every site (*) or a whole top-level `
+        + "domain (*.com) cannot be allowed: list each site.");
+      return;
+    }
+    setProblem("");
+    if (!domains.includes(v)) onChange([...domains, v]);
     setD("");
   }
   function remove(v: string) {
@@ -49,7 +64,7 @@ export default function WebFetchAllowlist({
           <TableBody>
             {domains.map((v) => (
               <TableRow key={v}>
-                <TableCell>{v === "*" ? "* (not allowed: remove it)" : v}</TableCell>
+                <TableCell>{asDomain(v) ? v : `${v} (not a domain: remove it)`}</TableCell>
                 <TableCell>
                   <Button type="button" size="sm" variant="destructive" onClick={() => remove(v)}>Remove</Button>
                 </TableCell>
@@ -61,12 +76,13 @@ export default function WebFetchAllowlist({
       <div className="mt-2 flex gap-2">
         <Input
           type="text" placeholder="github.com" value={d}
-          onChange={(e) => setD(e.target.value)}
+          onChange={(e) => { setD(e.target.value); setProblem(""); }}
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(d); } }}
           className="flex-1"
         />
-        <Button type="button" variant="outline" onClick={() => add(d)} disabled={d.trim() === "*"}>+ Add domain</Button>
+        <Button type="button" variant="outline" onClick={() => add(d)}>+ Add domain</Button>
       </div>
+      {problem && <p className="mt-2 text-xs text-destructive">{problem}</p>}
     </>
   );
 }

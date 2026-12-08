@@ -21,7 +21,10 @@ test("workspace keys follow the Agent CRD rule; others are dropped", () => {
 test("the allowlist is trimmed and lowercased; no array leaves it alone", () => {
   assert.deepEqual(normalizeWebFetchAllowlist([" GitHub.com ", ""]), ["github.com"]);
   assert.equal(normalizeWebFetchAllowlist("github.com"), undefined);
-  assert.throws(() => normalizeWebFetchAllowlist(["github.com", " * "]), (e: any) => e.status === 400);
+  assert.deepEqual(normalizeWebFetchAllowlist(["*.GitHub.com", "github.com.", "docs.python.org"]), ["github.com", "docs.python.org"]);
+  for (const bad of ["*", "*.com", "com", "10.0.0.1", "https://x.org/a", "a..b.com"]) {
+    assert.throws(() => normalizeWebFetchAllowlist(["github.com", bad]), (e: any) => e.status === 400 && e.message.includes(bad), bad);
+  }
 });
 
 test("names: DNS-1035 agent names, hyphen-free usernames, derived names within 63", () => {

@@ -184,21 +184,27 @@ def _endpoint(host, port, protocol=""):
     return ep
 
 
-def _web_hosts(allowlist, logger):
-    """spec.webFetchAllowlist as policy hosts: each domain and its subdomains at any depth.
+# A domain of two or more labels, the last not a number: OpenShell resolves only hosts a policy
+# names and refuses "*", "**" and wildcard top-level domains, so neither every site nor "*.com".
+_DOMAIN_RE = re.compile(r"^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$")
 
-    "*" (every site) is not granted: OpenShell refuses "*" and "**" as hosts, and its DNS
-    resolves only the hosts a policy names, so no rule can reach every site."""
+
+def _web_domain(entry):
+    """An allowlist entry as a domain, or None; "*.x.com" is x.com, whose subdomains come with it."""
+    domain = str(entry).strip().lower().rstrip(".").removeprefix("**.").removeprefix("*.")
+    return domain if _DOMAIN_RE.match(domain) else None
+
+
+def _web_hosts(allowlist, logger):
+    """spec.webFetchAllowlist as policy hosts: each domain and its subdomains at any depth. An
+    entry that is no domain is skipped: one would make OpenShell refuse the whole policy."""
     hosts = []
     for entry in allowlist or []:
-        domain = str(entry).strip().lower()
-        if domain == "*":
-            logger.warning("webFetchAllowlist '*' is not supported by the sandbox policy; list domains")
-        elif domain:
-            hosts.append(domain)
-            # A wildcard needs at least three labels.
-            if domain.count(".") >= 1:
-                hosts.append(f"**.{domain}")
+        domain = _web_domain(entry)
+        if domain is None:
+            logger.warning(f"webFetchAllowlist entry {str(entry)!r} is not a domain such as github.com; skipped")
+        elif domain not in hosts:
+            hosts += [domain, f"**.{domain}"]
     return hosts
 
 
