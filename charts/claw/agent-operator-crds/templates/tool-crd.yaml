@@ -42,7 +42,7 @@ spec:
               type: object
               required: [skill, url]
               x-kubernetes-validations:
-                - rule: "has(self.credential) || self.url.matches('^https?://[^/]*\\.svc(\\.cluster\\.local)?([:/]|$)')"
+                - rule: "has(self.credential) || self.url.matches(r'^https?://[^/]*\\.svc(\\.cluster\\.local)?([:/]|$)')"
                   message: an off-cluster url needs a credential
                 - rule: "!has(self.credential) || !self.requiresIdentity"
                   message: a remote server (credential) cannot also receive the agent's identity token
