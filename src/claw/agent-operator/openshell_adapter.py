@@ -350,8 +350,9 @@ class OpenShellAdapter:
         ctx.logger.info(f"Updated OpenShell policy of '{ctx.name}'")
 
     def post_create(self, ctx):
+        """Wait for the sandbox, so the agent is Running only once it can answer; then seed."""
+        self.client.wait_ready(ctx.name, workspace=ctx.namespace)
         if ctx.workspace_files:
-            self.client.wait_ready(ctx.name, workspace=ctx.namespace)
             self._seed_files(ctx, ctx.workspace_files)
 
     # OpenShell's stop is agent-sandbox's suspend (operatingMode: Suspended): the pods go, the

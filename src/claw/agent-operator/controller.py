@@ -434,8 +434,8 @@ def _reconcile(spec, patch, name, namespace, logger, resuming):
             adapter.post_create(ctx)
             _cond("SeedingComplete", True, "workspace seeded")
         except Exception as e:
-            logger.warning(f"Workspace seeding for '{name}' failed (continuing): {e}")
-            _cond("SeedingComplete", False, f"workspace seeding failed: {e}")
+            logger.warning(f"Sandbox of '{name}' not ready, or its workspace not seeded (continuing): {e}")
+            _cond("SeedingComplete", False, f"sandbox not ready or workspace seeding failed: {e}")
 
     patch.status["conditions"] = conditions
     if backend_ok and not failures:

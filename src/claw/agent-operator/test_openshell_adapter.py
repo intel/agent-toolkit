@@ -782,6 +782,12 @@ class LifecycleTest(unittest.TestCase):
         a.resume(_ctx())  # the proxy serves before the agent starts calling it
         self.assertEqual(client.calls, ["proxy=1", "start", "wait_ready"])
 
+    def test_creation_waits_for_the_sandbox_even_with_no_files_to_seed(self):
+        a, client, *_ = _adapter(client=_Client(exists=True))
+        a.post_create(_ctx())  # Running is reported after this; a suspend before ready is refused
+        self.assertEqual(client.calls, ["wait_ready"])
+        self.assertEqual(client.execs, [])
+
     def test_a_retried_suspend_or_resume_does_not_stop_or_start_twice(self):
         a, client, *_ = _adapter(client=_Client(exists=True, phase=7))
         a.suspend(_ctx())
