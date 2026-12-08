@@ -56,7 +56,7 @@ pgvector_storage_size: "20Gi"
 
 # --- Agent Sandbox ---
 agent_sandbox_namespace: "agent-sandbox-system"   # fixed: the upstream manifests and sandbox templates use this namespace
-agent_sandbox_version: "v1.0.10"
+agent_sandbox_version: "v1.0.13"
 
 # --- OpenShell  ---
 # claw agents run in OpenShell sandboxes, so claw turns it on.

@@ -26,7 +26,7 @@ claw runs every agent in an OpenShell sandbox, so `claw_enabled: true` turns it 
 | OpenShell Helm charts / images | `0.1.10` (`oci://quay.io/ai-openshell/charts/openshell` and `oci://quay.io/ai-openshell/charts/openshell-workspace`) |
 | OpenShell CLI (used by the deployment) | `v0.1.10` GitHub release |
 | Workspace mode | `operator`: a workspace is a labeled namespace of the same name |
-| Agent Sandbox | `v1.0.10` (`agent_sandbox_enabled: true`) |
+| Agent Sandbox | `v1.0.13` (`agent_sandbox_enabled: true`) |
 | GenAI Gateway | LiteLLM as deployed by `auth_provider: "litellm"` (optional; provider is skipped if absent) |
 | User authentication | mTLS client certificate (ClusterIP gateway, reached with `kubectl port-forward`); OIDC optional |
 | CNI | Must enforce `NetworkPolicy` (e.g. Calico) |
@@ -96,7 +96,7 @@ GenAI Gateway (LiteLLM, :4000)                   hosts allowed by the sandbox
 | Toolkit component | Used by OpenShell for | Changed |
 |---|---|---|
 | Kubernetes cluster | Runs the gateway and sandbox pods | No |
-| Agent Sandbox controller `v1.0.10` (`agent_sandbox_enabled`) | Turns OpenShell `Sandbox` CRs into pods | No |
+| Agent Sandbox controller `v1.0.13` (`agent_sandbox_enabled`) | Turns OpenShell `Sandbox` CRs into pods | No |
 | GenAI Gateway / LiteLLM (`auth_provider: "litellm"`) | The only path from a sandbox to models | One additional virtual key |
 | Model backends behind LiteLLM | Reached through LiteLLM only | No |
 | Deployment framework (`config.agent-toolkit.yaml`, `es_auto_installer.sh`, Ansible) | Installs and re-runs OpenShell like other components | New `openshell_enabled` switch |
