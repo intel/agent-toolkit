@@ -98,10 +98,25 @@ class _Stub:
                  image="registry/openclaw-sandbox:1", workspace_phase=1):
         self.calls, self.provider_exists, self.sandbox_providers = [], provider_exists, list(sandbox_providers)
         self.image, self.workspace_phase = image, workspace_phase  # 1: WORKSPACE_PHASE_ACTIVE
+        self.tool_providers, self.profiles = {}, {}
 
     def __getattr__(self, method):
         def call(request, timeout=None):
             self.calls.append((method, request))
+            if method == "GetProvider" and request.name.startswith(oa.TOOL_PROVIDER_PREFIX):
+                if request.name not in self.tool_providers:
+                    raise _Status("NOT_FOUND")
+                return types.SimpleNamespace(provider=self.tool_providers[request.name])
+            if method in ("CreateProvider", "UpdateProvider") and request.provider.metadata.name.startswith(
+                    oa.TOOL_PROVIDER_PREFIX):
+                self.tool_providers[request.provider.metadata.name] = request.provider
+            if method == "GetProviderProfile":
+                if request.id not in self.profiles:
+                    raise _Status("NOT_FOUND")
+                return types.SimpleNamespace(profile=self.profiles[request.id])
+            if method == "ImportProviderProfiles":
+                for item in request.profiles:
+                    self.profiles[item.profile.id] = item.profile
             if method == "GetProvider" and not self.provider_exists:
                 raise _Status("NOT_FOUND")
             if method == "GetWorkspace":
@@ -167,7 +182,7 @@ def _ctx(name="oss", username="vkumar4", skills=("shell", "github"), allowlist=(
         spec={"webFetchAllowlist": list(allowlist)}, logger=_Logger())
 
 
-def _adapter(env=None, client=None, workspaces=None, mesh=False, litellm=None):
+def _adapter(env=None, client=None, workspaces=None, mesh=False, litellm=None, tools=None, tokens=None):
     k8s = _K8s()
     routes_applied = []
     client = client or _Client()
@@ -177,7 +192,8 @@ def _adapter(env=None, client=None, workspaces=None, mesh=False, litellm=None):
         client.proxy_running = running
 
     core = types.SimpleNamespace(
-        k8s=types.SimpleNamespace(client=k8s), tools=lambda: TOOLS, mesh_ambient=mesh,
+        k8s=types.SimpleNamespace(client=k8s), tools=lambda: {**TOOLS, **(tools or {})}, mesh_ambient=mesh,
+        tool_credential=lambda spec, skill, entry, logger: (tokens or {}).get(skill),
         identity_proxy_port_base=8901, identity_proxy_port_span=16,
         apply_identity_proxy=apply_identity_proxy,
         scale_identity_proxy=lambda ns, replicas, logger: client.calls.append(f"proxy={replicas}"))
@@ -986,3 +1002,72 @@ class OpenClawConfigTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+REMOTE = {"github-remote": {"url": "https://api.githubcopilot.com/mcp/", "transport": "streamable-http",
+                            "requiresIdentity": False, "alwaysOn": False, "aliases": [],
+                            "credential": {"header": "authorization", "style": "bearer", "secretRef": None}}}
+PAT = "ghp_" + "x" * 36
+
+
+def _remote_ctx(**kw):
+    return _ctx(skills=("shell", "github-remote"), **kw)
+
+
+class RemoteToolTest(unittest.TestCase):
+    def test_the_harness_gets_a_placeholder_header_never_the_token(self):
+        a, *_ = _adapter(tools=REMOTE, tokens={"github-remote": PAT})
+        config = a._config_json(_remote_ctx())
+        server = json.loads(config)["mcp"]["servers"]["github-remote"]
+        self.assertEqual(server, {"url": "https://api.githubcopilot.com/mcp/", "transport": "streamable-http",
+                                  "headers": {"authorization": "Bearer ${MCP_GITHUB_REMOTE_TOKEN}"}})
+        self.assertNotIn(PAT, config)
+
+    def test_a_tool_not_connected_yet_is_left_out_and_said_so(self):
+        a, *_ = _adapter(tools=REMOTE)
+        ctx = _remote_ctx()
+        servers, routes = a._mcp_wiring(ctx)
+        self.assertNotIn("github-remote", servers)
+        self.assertFalse(any(r["url"].startswith("https://api.githubcopilot") for r in routes.values()))
+        self.assertTrue(any("github-remote" in w and "Connections" in w for w in ctx.logger.warnings))
+
+    def test_the_web_allowlist_gives_way_to_a_connected_tool_s_host(self):
+        a, *_ = _adapter(tools=REMOTE, tokens={"github-remote": PAT})
+        ctx = _remote_ctx(allowlist=("githubcopilot.com", "example.com"))
+        hosts = [e["host"] for e in _rules(a, ctx)["network_policies"]["web_fetch"]["endpoints"]]
+        self.assertEqual(hosts, ["example.com", "**.example.com"])
+        self.assertTrue(any("githubcopilot.com" in w for w in ctx.logger.warnings))
+
+    def test_a_new_sandbox_starts_with_the_tool_s_provider_holding_the_token(self):
+        a, client, *_ = _adapter(tools=REMOTE, tokens={"github-remote": PAT})
+        a.create(_remote_ctx())
+        stub = client._stub
+        profile = stub.profiles["eat-mcp-github-remote"]
+        self.assertEqual([(e.host, e.port) for e in profile.endpoints], [("api.githubcopilot.com", 443)])
+        self.assertEqual(list(profile.credentials[0].env_vars), ["MCP_GITHUB_REMOTE_TOKEN"])
+        provider = stub.tool_providers["mcp-github-remote"]
+        self.assertEqual(dict(provider.credentials), {"MCP_GITHUB_REMOTE_TOKEN": PAT})
+        self.assertEqual(provider.profile_workspace, "agent-vkumar4-oss")
+        self.assertIn("mcp-github-remote", list(client.created[0]["spec"].providers))
+        env = dict(client.created[0]["spec"].environment)
+        self.assertNotIn(PAT, json.dumps(env))
+
+    def test_a_new_token_updates_the_provider_and_an_unchanged_one_does_not(self):
+        a, client, *_ = _adapter(tools=REMOTE, tokens={"github-remote": PAT})
+        a._sync_tool_providers(_remote_ctx())
+        a._sync_tool_providers(_remote_ctx())
+        self.assertNotIn("UpdateProvider", [m for m, _ in client._stub.calls])
+        b, _, *_ = _adapter(client=client, tools=REMOTE, tokens={"github-remote": "ghp_" + "y" * 36})
+        b._sync_tool_providers(_remote_ctx())
+        self.assertEqual([m for m, _ in client._stub.calls].count("UpdateProvider"), 1)
+        self.assertEqual(dict(client._stub.tool_providers["mcp-github-remote"].credentials),
+                         {"MCP_GITHUB_REMOTE_TOKEN": "ghp_" + "y" * 36})
+
+    def test_a_running_sandbox_gets_the_provider_attached_and_loses_a_removed_one(self):
+        a, client, *_ = _adapter(tools=REMOTE, tokens={"github-remote": PAT})
+        client._stub.sandbox_providers = ["genai-gateway", "mcp-old-tool"]
+        a._sync_tool_providers(_remote_ctx(), a._sandbox(_remote_ctx()))
+        calls = [(m, getattr(r, "provider", "")) for m, r in client._stub.calls]
+        self.assertIn(("AttachSandboxProvider", "mcp-github-remote"), calls)
+        self.assertIn(("DetachSandboxProvider", "mcp-old-tool"), calls)
+        self.assertNotIn(("DetachSandboxProvider", "genai-gateway"), calls)

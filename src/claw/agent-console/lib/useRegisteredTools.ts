@@ -10,6 +10,8 @@ export interface RegisteredTool {
   requiresIdentity: boolean;
   alwaysOn: boolean;
   description: string;
+  // A remote MCP server: the token is the user's own (Connections page) unless shared.
+  credential?: { shared: boolean; help: string };
 }
 
 interface State {

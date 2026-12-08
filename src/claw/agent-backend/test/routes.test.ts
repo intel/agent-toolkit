@@ -23,6 +23,10 @@ const MATRIX: Record<string, [string, string, RegExp, boolean]> = {
   "GET /api/agents/:ns/:name/grants": ["ROLE_VIEWER", "SCOPE_READ", /ownerOn\(req/, false],
   "POST /api/agents/:ns/:name/grants": ["ROLE_EDITOR", "SCOPE_GRANT", /ownerOn\(req/, true],
   "DELETE /api/agents/:ns/:name/grants/:grant": ["ROLE_EDITOR", "SCOPE_GRANT", /ownerOn\(req/, true],
+  // A connection is the caller's own: their username keys the namespace, the Tool must be theirs.
+  "GET /api/connections": ["ROLE_VIEWER", "SCOPE_READ", /filterToolsForCaller[\s\S]*validateUsername\(ctx\.username\)/, false],
+  "POST /api/connections/:skill": ["ROLE_EDITOR", "SCOPE_WRITE", /connectionTool\(req\)[\s\S]*validateUsername\(ctx\.username\)/, true],
+  "DELETE /api/connections/:skill": ["ROLE_EDITOR", "SCOPE_WRITE", /connectionTool\(req\)[\s\S]*validateUsername\(ctx\.username\)/, true],
 };
 
 const ROUTE_RE = /^app\.(get|post|patch|delete|all)\("([^"]+)",(.*)$/gm;

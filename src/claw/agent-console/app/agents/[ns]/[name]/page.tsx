@@ -12,6 +12,7 @@ import WebFetchAllowlist, {
   WEB_FETCH_HINT, MODEL_HINT, GITHUB_TOKEN_HINT, TOOLS_DENY_HINT, WORKSPACE_HINT,
 } from "@/components/WebFetchAllowlist";
 import InfoTip from "@/components/InfoTip";
+import ConnectionNote from "@/components/ConnectionNote";
 import { useRegisteredTools } from "@/lib/useRegisteredTools";
 import { useMe } from "@/lib/useMe";
 import { useAdminRole, askReason, breakGlassHeaders } from "@/lib/breakGlass";
@@ -586,10 +587,12 @@ function SkillsEditor({
                   <span>
                     {t.skill}
                     {t.alwaysOn ? " (always on)" : ""}
+                    {t.credential ? " (remote)" : ""}
                   </span>
                 </CheckboxRow>
               ))}
             </div>
+            <ConnectionNote tools={mcpTools} selected={sel} />
           </div>
 
           <div>

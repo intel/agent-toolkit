@@ -156,12 +156,44 @@ A `Tool` registers an MCP server for agents. It is cluster-scoped and created by
 |---|---|
 | `skill` | The `spec.skills` entry that wires the tool; the oldest `Tool` for a skill wins and later ones are `Conflicting` |
 | `aliasSkills` | More skills that wire it; an alias never shadows another tool's skill |
-| `url` | In-cluster Service URL (`*.svc` or `*.svc.cluster.local`); anything else is rejected |
+| `url` | In-cluster Service URL (`*.svc` or `*.svc.cluster.local`); with `credential`, an `https://` URL on a public host name. Anything else is rejected |
+| `transport` | `sse` (default) or `streamable-http` |
 | `requiresIdentity` | Calls go through the agent's identity proxy with a token for audience `mcp-<skill>` |
 | `alwaysOn` | Wired into every agent, whatever its skills |
+| `credential` | A remote MCP server's token, sent as `Bearer <token>` in `header` (default `authorization`). Without `secretRef` each user saves their own on the console's **Connections** page; `help` is shown there |
 
 Creating, changing or deleting a `Tool` re-wires running agents within seconds. A `Tool` with
 `requiresIdentity` receives agents' tokens, so only cluster administrators should create one.
+
+### Remote MCP servers and their tokens
+
+A remote server, such as GitHub's, needs the user's token, which the agent must never hold:
+
+```yaml
+apiVersion: intel-stack.io/v1alpha1
+kind: Tool
+metadata: {name: github-remote}
+spec:
+  skill: github-remote
+  url: https://api.githubcopilot.com/mcp/
+  transport: streamable-http
+  credential:
+    help: A fine-grained GitHub token for the repositories your agents may change.
+    # secretRef: {namespace: agent-operator-system, name: org-github, key: token}  # one token for all
+```
+
+- **Storing.** Each user saves the token once on **Connections**. The API stores it as a Secret
+  in the user's namespace (`user-<name>`, Secret `connection-<skill>`) and never
+  returns it.
+- **Using.** For each agent with the skill, the operator makes an OpenShell provider holding the
+  token, for that host only and only from the harness's binaries. The agent's config names a
+  placeholder (`Bearer ${MCP_<SKILL>_TOKEN}`). The supervisor puts the real token in requests to
+  that host, so the model, a shared user and the agent's files never see it.
+- **Changing.** Saving, replacing or removing a token re-applies it to the user's agents with the
+  skill; each restarts once. An agent whose user has no token yet runs without the tool, and the
+  operator logs it.
+- **Web allowlist.** A `webFetchAllowlist` entry covering the server's host (`githubcopilot.com`)
+  is skipped: OpenShell refuses a credential for a host that an uninspected rule also reaches.
 
 ---
 

@@ -44,6 +44,21 @@ class ResolveTest(unittest.TestCase):
             _tool("other", "other", created="2026-01-03T00:00:00Z", aliasSkills=["shell"])])
         self.assertEqual((table["sandbox"]["aliases"], table["other"]["aliases"]), (["shell"], []))
 
+    def test_a_remote_server_needs_a_credential_and_https_to_a_host_name(self):
+        cred = {"header": "Authorization"}
+        table, phases = C._resolve_tools([_tool("gh", "github-remote", url="https://api.githubcopilot.com/mcp/",
+                                                transport="streamable-http", credential=cred)])
+        self.assertEqual(phases, {"gh": "Registered"})
+        self.assertEqual(table["github-remote"]["credential"],
+                         {"header": "authorization", "style": "bearer", "secretRef": None})
+        self.assertEqual(table["github-remote"]["transport"], "streamable-http")
+        for url, extra in (("https://api.githubcopilot.com/mcp/", {}),            # no credential
+                           ("http://api.githubcopilot.com/mcp/", {"credential": cred}),   # not HTTPS
+                           ("https://140.82.112.21/mcp/", {"credential": cred}),          # an IP
+                           ("https://api.githubcopilot.com/mcp/", {"credential": cred, "requiresIdentity": True})):
+            table, phases = C._resolve_tools([_tool("gh", "github-remote", url=url, **extra)])
+            self.assertEqual((table, phases), ({}, {"gh": "Rejected"}), (url, extra))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

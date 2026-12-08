@@ -1,7 +1,9 @@
 # Copyright (C) 2025-2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 # A platform MCP server that agents reach through a skill. A Tool with requiresIdentity
-# receives the agent's token, so creating one is a cluster-admin action.
+# receives the agent's token, so creating one is a cluster-admin action. A Tool with a credential
+# is a remote server (e.g. GitHub's): each user's token, or the one in secretRef, reaches it
+# through an OpenShell provider, so the agent never holds it.
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
@@ -39,6 +41,11 @@ spec:
             spec:
               type: object
               required: [skill, url]
+              x-kubernetes-validations:
+                - rule: "has(self.credential) || self.url.matches('^https?://[^/]*\\.svc(\\.cluster\\.local)?([:/]|$)')"
+                  message: an off-cluster url needs a credential
+                - rule: "!has(self.credential) || !self.requiresIdentity"
+                  message: a remote server (credential) cannot also receive the agent's identity token
               properties:
                 skill:
                   type: string
@@ -55,12 +62,37 @@ spec:
                 url:
                   type: string
                   maxLength: 253
-                  description: In-cluster Service URL of the MCP endpoint (".svc" required).
-                  pattern: '^https?://[a-z0-9]([-a-z0-9]*[a-z0-9])?\.[a-z0-9]([-a-z0-9]*[a-z0-9])?\.svc(\.cluster\.local)?(:[0-9]{1,5})?(/[^\s]*)?$'
+                  description: >-
+                    The MCP endpoint: an in-cluster Service URL (".svc"), or, with a credential, an
+                    https:// URL on a public host name.
+                  pattern: '^(https?://[a-z0-9]([-a-z0-9]*[a-z0-9])?\.[a-z0-9]([-a-z0-9]*[a-z0-9])?\.svc(\.cluster\.local)?|https://([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z]{2,63})(:[0-9]{1,5})?(/[^\s]*)?$'
                 transport:
                   type: string
-                  enum: [sse]
+                  enum: [sse, streamable-http]
                   default: sse
+                credential:
+                  type: object
+                  description: >-
+                    A remote server's token, sent as "Bearer <token>" in `header`. Without secretRef
+                    each user saves their own on the console's Connections page.
+                  properties:
+                    header:
+                      type: string
+                      maxLength: 64
+                      pattern: '^[A-Za-z0-9-]+$'
+                      default: authorization
+                    secretRef:
+                      type: object
+                      description: One token for every agent (an organisation's), from this Secret.
+                      required: [namespace, name]
+                      properties:
+                        namespace: {type: string, maxLength: 63}
+                        name: {type: string, maxLength: 253}
+                        key: {type: string, maxLength: 253, default: token}
+                    help:
+                      type: string
+                      maxLength: 256
+                      description: Shown on the Connections page, e.g. how to make the token.
                 requiresIdentity:
                   type: boolean
                   default: false

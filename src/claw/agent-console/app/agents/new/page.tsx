@@ -16,6 +16,7 @@ import WebFetchAllowlist, {
   WEB_FETCH_HINT, MODEL_HINT, GITHUB_TOKEN_HINT, TOOLS_DENY_HINT, WORKSPACE_HINT,
 } from "@/components/WebFetchAllowlist";
 import InfoTip from "@/components/InfoTip";
+import ConnectionNote from "@/components/ConnectionNote";
 import { Button, ButtonLink } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -218,10 +219,12 @@ export default function NewAgentPage() {
                     <span>
                       {t.skill}
                       {t.alwaysOn ? " (always on)" : ""}
+                      {t.credential ? " (remote)" : ""}
                     </span>
                   </CheckboxRow>
                 ))}
               </div>
+              <ConnectionNote tools={mcpTools} selected={skills} />
               {skills.includes(GITHUB_SKILL) && (
                 <div className="mt-3 rounded-md border border-border bg-muted/30 px-3 py-3">
                   <div className="mb-1.5 flex items-center">

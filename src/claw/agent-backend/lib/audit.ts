@@ -13,7 +13,7 @@ export interface AuditEvent {
   outcome: Outcome;
   actorSub: string;
   actorEmail: string;
-  resourceType: string;  // agent | grant | gateway-token
+  resourceType: string;  // agent | grant | connection
   resourceId?: string;   // <namespace>/<name>
   tenantId?: string;
   requestId?: string;

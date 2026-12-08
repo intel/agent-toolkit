@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { sanitizeWorkspace, normalizeWebFetchAllowlist } from "../lib/workspace.js";
-import { validateAgentNaming, agentNamespace, validateRuntime, HARNESSES, harnessOf } from "../lib/k8s.js";
+import { validateAgentNaming, agentNamespace, validateRuntime, HARNESSES, harnessOf, validateConnectionToken, validateUsername } from "../lib/k8s.js";
 import { ownerNamespace } from "../lib/identity.js";
 import { parseIfMatch } from "../lib/http.js";
 import { crossSiteRefusal } from "../lib/security/context.js";
@@ -71,4 +71,20 @@ test("runtime: openclaw by default and the only harness; within 19 characters, o
   assert.equal(validateRuntime(undefined, "oss", "vkumar4", { id: "qwen3-4b" }), "openclaw");
   // Agents made before harnesses: "openshell" ran OpenClaw and shows as openclaw; "claw" as itself.
   assert.deepEqual([{}, { runtime: "openshell" }, { runtime: "claw" }].map(harnessOf), ["openclaw", "openclaw", "claw"]);
+});
+
+test("a connection token is one header value; the platform adds 'Bearer '", () => {
+  assert.equal(validateConnectionToken("  ghp_abc123  "), "ghp_abc123");
+  assert.equal(validateConnectionToken("Bearer github_pat_X"), "github_pat_X");
+  assert.equal(validateConnectionToken("tok\n"), "tok"); // a pasted line break at the end
+  for (const bad of ["", "   ", "a b", "abc\r\nX-Evil: 1", "a\tb", "x".repeat(4097), "é", 42, undefined]) {
+    assert.throws(() => validateConnectionToken(bad), (e: any) => e.status === 400, String(bad));
+  }
+});
+
+test("connections need the caller's username, which keys their namespace", () => {
+  assert.equal(validateUsername("vkumar4"), "vkumar4");
+  for (const bad of [undefined, "", "Vkumar", "a-b", "x".repeat(40)]) {
+    assert.throws(() => validateUsername(bad), (e: any) => e.status === 400, String(bad));
+  }
 });

@@ -8,6 +8,7 @@ in the agent namespace, running the harness spec.runtime names (harness.py).
 
 Lifecycle: Pending -> Running <-> IdleSuspended; Failed on invalid input.
 """
+import base64
 import datetime
 import fnmatch
 import hashlib
@@ -148,6 +149,12 @@ PERMISSION_SCOPES = {
 _SERVICE_URL_RE = re.compile(
     r"^https?://[a-z0-9]([-a-z0-9]*[a-z0-9])?\.[a-z0-9]([-a-z0-9]*[a-z0-9])?"
     r"\.svc(\.cluster\.local)?(:[0-9]{1,5})?(/[^\s]*)?$")
+# A remote MCP server (a Tool with a credential): HTTPS to a public host name, never an IP.
+_REMOTE_URL_RE = re.compile(
+    r"^https://(?=[^/:]*[a-z])([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(:[0-9]{1,5})?(/[^\s]*)?$")
+# A user's token for a remote Tool: Secret connection-<skill> the API backend writes in the
+# owner's namespace.
+CREDENTIAL_KEY = "token"
 
 # Usernames feed Postgres DDL and every derived name; no '-' or '_' keeps
 # agent-<username>-<name> unambiguous across owners, 39 keeps it within 63 chars.
@@ -297,6 +304,7 @@ def configure(settings: kopf.OperatorSettings, logger, **_):
         apply_identity_proxy=_apply_identity_proxy,
         scale_identity_proxy=_scale_identity_proxy,
         tools=_tool_table,
+        tool_credential=_tool_credential,
         identity_proxy_port_base=IDENTITY_PROXY_PORT_BASE,
         identity_proxy_port_span=IDENTITY_PROXY_PORT_SPAN,
         mesh_ambient=MESH_AMBIENT,
@@ -503,6 +511,34 @@ def on_capabilities_change(reason, old, new, spec, status, name, namespace, patc
         logger.info(f"Agent '{name}': backend re-provisioned")
     except Exception as e:
         logger.warning(f"Agent '{name}': re-provision failed: {e}")
+
+
+CONNECTIONS_ANNOTATION = "intel-stack.io/connections-revision"
+
+
+@kopf.on.field(API_GROUP, API_VERSION, AGENT_PLURAL, field="metadata.annotations")
+def on_connections_change(reason, old, new, spec, name, namespace, patch, logger, **_):
+    """The backend stamps its user's agents when a connection (a remote Tool's token) is saved
+    or removed: the agent's provider gets the new token, or the tool goes."""
+    if reason == kopf.Reason.CREATE or not _managed(spec, namespace):
+        return
+    if (old or {}).get(CONNECTIONS_ANNOTATION) == (new or {}).get(CONNECTIONS_ANNOTATION):
+        return
+    if spec.get("desiredState") == "Suspended":
+        return  # resume re-reads the connections
+    try:
+        _get_adapter(spec).update(AgentContext(name, spec, logger))
+        logger.info(f"Agent '{name}': connections re-applied")
+    except Exception as e:
+        logger.warning(f"Agent '{name}': connections update failed: {e}")
+
+
+@kopf.on.resume("", "v1", "namespaces", labels={"intel-stack.io/owner-namespace": "true"})
+@kopf.on.create("", "v1", "namespaces", labels={"intel-stack.io/owner-namespace": "true"})
+def on_owner_namespace(name, logger, **_):
+    """A user's namespace holds their connections' Secrets, which the backend lists and prunes:
+    the same narrow role as in their agents' namespaces."""
+    _grant_agent_ns_access(name, logger)
 
 
 @kopf.on.field(API_GROUP, API_VERSION, AGENT_PLURAL, field="spec.workspace")
@@ -722,16 +758,24 @@ def _resolve_tools(items):
     table, phases, owners = {}, {}, {}
     for t in items:
         name, spec = t["metadata"]["name"], t.get("spec") or {}
-        skill = spec.get("skill")
-        if not skill or not _SERVICE_URL_RE.match(spec.get("url") or ""):
+        skill, url, credential = spec.get("skill"), spec.get("url") or "", spec.get("credential")
+        # A credential makes it a remote server, reached through an OpenShell provider; the
+        # identity proxy only fronts in-cluster ones.
+        if not skill or not (_SERVICE_URL_RE.match(url) or (credential and _REMOTE_URL_RE.match(url))) \
+                or (credential and spec.get("requiresIdentity")):
             phases[name] = "Rejected"
         elif skill in table:
             phases[name] = "Conflicting"
         else:
             phases[name], owners[skill] = "Registered", spec
-            table[skill] = {"url": spec["url"], "transport": spec.get("transport") or "sse",
+            table[skill] = {"url": url, "transport": spec.get("transport") or "sse",
                             "requiresIdentity": bool(spec.get("requiresIdentity")),
                             "alwaysOn": bool(spec.get("alwaysOn")), "aliases": []}
+            if credential:
+                table[skill]["credential"] = {
+                    "header": (credential.get("header") or "authorization").lower(),
+                    "style": credential.get("style") or "bearer",
+                    "secretRef": credential.get("secretRef") or None}
     claimed = set(table)
     for skill, entry in table.items():
         for alias in owners[skill].get("aliasSkills") or []:
@@ -761,6 +805,35 @@ def _refresh_tools(logger):
                 logger.warning(f"Tool '{name}' status update failed: {e}")
         _tools = table
         return table
+
+
+def _connection_secret(skill):
+    """The Secret, in the owner's namespace, with their token for the remote Tool `skill`."""
+    return "connection-" + skill.replace("_", "-")
+
+
+def _tool_credential(spec, skill, entry, logger):
+    """The token of a remote Tool for this agent, or None (never raises, never logs the value).
+
+    A Tool's secretRef is one token for everyone (an organisation's); without one, each user
+    brings their own from the console's Connections page, kept in their namespace."""
+    core = kubernetes.client.CoreV1Api()
+    ref = (entry.get("credential") or {}).get("secretRef")
+    try:
+        if ref:
+            data = core.read_namespaced_secret(ref["name"], ref["namespace"]).data or {}
+            value = data.get(ref.get("key") or CREDENTIAL_KEY)
+        else:
+            # By name, so the operator needs no Secret list anywhere; the backend writes it.
+            data = core.read_namespaced_secret(_connection_secret(skill), _owner_ns(spec)).data or {}
+            value = data.get(CREDENTIAL_KEY)
+    except kubernetes.client.ApiException as e:
+        if e.status != 404:  # 404: the user has not connected this tool
+            logger.warning(f"Tool '{skill}': its credential could not be read ({e.status})")
+        return None
+    if not value:
+        return None
+    return base64.b64decode(value).decode().strip() or None
 
 
 def _tool_table():
