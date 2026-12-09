@@ -1,0 +1,171 @@
+#=========================== begin_copyright_notice ============================
+#
+# Copyright (C) 2026 Intel Corporation
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+#============================ end_copyright_notice =============================
+---
+- name: "asp_platform | preflight | Supported here"
+  ansible.builtin.assert:
+    that: (cluster_distribution | default('kubernetes')) != 'openshift'
+    fail_msg: "AgentSysPerf does not support OpenShift yet."
+    quiet: true
+
+- name: "asp_platform | preflight | Dashboard routing"
+  ansible.builtin.assert:
+    that: not (agentsysperf_dashboard_enabled | bool) or (routing_mode | default('subdomain')) == 'subdomain'
+    fail_msg: "The AgentSysPerf dashboard needs routing_mode: subdomain; or set agentsysperf_dashboard_enabled: false."
+    quiet: true
+
+- name: "asp_platform | preflight | Image source"
+  ansible.builtin.assert:
+    that: >-
+      agentsysperf_image_source == 'build'
+      or (agentsysperf_image_source == 'registry' and agentsysperf_registry | length > 0 and agentsysperf_image_tag | length > 0)
+    fail_msg: "agentsysperf_image_source is build or registry; registry needs agentsysperf_registry and agentsysperf_image_tag."
+    quiet: true
+
+- name: "asp_platform | preflight | Task-pod egress"
+  ansible.builtin.assert:
+    that:
+      - agentsysperf_task_egress in ['direct', 'proxy']
+      - agentsysperf_task_egress != 'proxy' or _asp_proxy_ips | length > 0
+      - agentsysperf_task_egress != 'direct' or agentsysperf_public_nameservers | length > 0
+    fail_msg: >-
+      {{ 'agentsysperf_task_egress is direct or proxy.' if agentsysperf_task_egress not in ['direct', 'proxy']
+         else ('agentsysperf_task_egress: proxy needs https_proxy (or http_proxy) in global_config.yaml, resolving on this host'
+               ~ (' (' ~ _asp_proxy_url ~ ' does not)' if _asp_proxy_url else '') ~ ': task pods get the proxy by address.')
+         if agentsysperf_task_egress == 'proxy'
+         else 'agentsysperf_task_egress: direct needs agentsysperf_public_nameservers in config.agent-toolkit.yaml: public resolvers '
+              ~ 'the site lets DNS out to (the sandbox egress policy blocks the cluster resolver). Behind a site proxy, set '
+              ~ 'agentsysperf_task_egress: proxy instead.' }}
+    quiet: true
+
+- name: "asp_platform | preflight | The toolkit's pgvector"
+  kubernetes.core.k8s_info:
+    kind: Pod
+    namespace: "{{ _asp_pgvector_ns }}"
+    label_selectors: [app.kubernetes.io/name=pgvector]
+    field_selectors: [status.phase=Running]
+  register: _asp_pgv_pods
+
+- name: "asp_platform | preflight | pgvector runs"
+  ansible.builtin.assert:
+    that: _asp_pgv_pods.resources | length > 0
+    fail_msg: "AgentSysPerf stores its results on the toolkit's pgvector, which is not running: set pgvector_enabled: true."
+    quiet: true
+
+- name: "asp_platform | preflight | pgvector superuser"
+  kubernetes.core.k8s_info:
+    kind: Secret
+    namespace: "{{ _asp_pgvector_ns }}"
+    name: pgvector-credentials
+  register: _asp_pgv_su_secret
+  no_log: true
+
+# On first start the postgres image serves its init scripts from a temporary server on the
+# socket only, then stops it; only the real server listens on TCP.
+- name: "asp_platform | preflight | pgvector's real server is up"
+  kubernetes.core.k8s_exec:
+    namespace: "{{ _asp_pgvector_ns }}"
+    pod: "{{ _asp_pgv_pods.resources[0].metadata.name }}"
+    command: pg_isready -h 127.0.0.1 -U {{ _asp_pgv_su_secret.resources[0].data.POSTGRES_USER | b64decode }}
+  register: _asp_pg_ready
+  until: _asp_pg_ready.rc | default(1) == 0
+  retries: 60
+  delay: 5
+  changed_when: false
+  check_mode: false
+
+# Over the pod's local socket, which pgvector trusts (as the store step does).
+- name: "asp_platform | preflight | pgvector max_connections"
+  kubernetes.core.k8s_exec:
+    namespace: "{{ _asp_pgvector_ns }}"
+    pod: "{{ _asp_pgv_pods.resources[0].metadata.name }}"
+    command: >-
+      psql -U {{ _asp_pgv_su_secret.resources[0].data.POSTGRES_USER | b64decode }} -d postgres -tAc "SHOW max_connections"
+  register: _asp_pgv_maxconn
+  changed_when: false
+  check_mode: false
+
+# run-streams ladders hold one store connection per slot, plus ten.
+- name: "asp_platform | preflight | pgvector admits the ladders"
+  ansible.builtin.assert:
+    that: (_asp_pgv_maxconn.stdout | trim | int) >= 600
+    fail_msg: >-
+      pgvector allows {{ _asp_pgv_maxconn.stdout | trim }} connections; AgentSysPerf needs at least 600. In
+      env/{{ env_name | default('<env>') }}/config.agent-toolkit.yaml set
+      pgvector_parameters: {max_connections: "600", shared_buffers: "1GB"} (and pgvector_resources with
+      about 8Gi of memory), then run this install again.
+    quiet: true
+
+- name: "asp_platform | preflight | agent-sandbox pieces"
+  kubernetes.core.k8s_info:
+    api_version: "{{ item.api }}"
+    kind: "{{ item.kind }}"
+    namespace: "{{ item.ns | default(omit) }}"
+    name: "{{ item.name }}"
+  loop:
+    - {api: apiextensions.k8s.io/v1, kind: CustomResourceDefinition, name: sandboxes.agents.x-k8s.io}
+    - {api: v1, kind: Service, ns: "{{ agentsysperf_sandbox_namespace }}", name: sandbox-router-svc}
+  loop_control:
+    label: "{{ item.kind }}/{{ item.name }}"
+  register: _asp_sandbox_deps
+
+- name: "asp_platform | preflight | agent-sandbox runs"
+  ansible.builtin.assert:
+    that:
+      - _asp_sandbox_deps.results | selectattr('resources', 'equalto', []) | list | length == 0
+      - (_asp_router_v1 | bool) != (_asp_router_v0 | bool)
+    fail_msg: >-
+      AgentSysPerf runs its tasks in agent-sandbox pods: it needs agent_sandbox_enabled: true and exactly
+      one sandbox router Deployment (sandbox-router or sandbox-router-deployment; delete a stale one).
+    quiet: true
+
+- name: "asp_platform | preflight | Router policies"
+  kubernetes.core.k8s_info:
+    api_version: networking.k8s.io/v1
+    kind: NetworkPolicy
+    namespace: "{{ agentsysperf_sandbox_namespace }}"
+  register: _asp_netpols
+  when: _asp_istio | bool and _asp_router_v1 | bool
+
+# The driver stays in the ambient mesh, so its calls reach the router as HBONE on 15008.
+- name: "asp_platform | preflight | The router admits mesh traffic"
+  vars:
+    _router_labels: [["app.kubernetes.io/name", "sandbox-router"], ["app.kubernetes.io/component", "sandbox-router"]]
+    _hbone: >-
+      {%- set found = namespace(ok=false) -%}
+      {%- for p in _asp_netpols.resources | default([]) -%}
+      {%-   set sel = p.spec.podSelector | default({}) -%}
+      {%-   set match = sel.matchLabels | default({}) -%}
+      {%-   if sel.matchExpressions | default([]) | length == 0
+              and match.items() | map('list') | list | difference(_router_labels) | length == 0 -%}
+      {%-     for rule in p.spec.ingress | default([]) -%}
+      {%-       if rule.ports is not defined
+                or rule.ports | map(attribute='port', default='') | map('string') | select('equalto', '15008') | list | length > 0 -%}
+      {%-         set found.ok = true -%}
+      {%-       endif -%}
+      {%-     endfor -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ found.ok }}
+  ansible.builtin.assert:
+    that: _hbone | bool
+    fail_msg: >-
+      The sandbox router admits no Istio ambient traffic (TCP 15008), so the driver cannot reach it.
+      Update the agent-toolkit layer to a release whose agent_sandbox role admits 15008 to the router (DCAIDSE8-2602).
+    quiet: true
+  when: _asp_istio | bool and _asp_router_v1 | bool
+
+- name: "asp_platform | preflight | What runs will lack"
+  vars:
+    _gaps: >-
+      {{ ([] if _asp_has_litellm | bool else ['LiteLLM is not running: tb2-gateway and live runs have no gateway'])
+         + ([] if agentsysperf_llm_model | length > 0 else ['agentsysperf_llm_model is empty: set the model the gateway serves'])
+         + (['a site proxy is set but agentsysperf_task_egress is direct: task pods bypass it'] if _asp_proxy_url
+               and agentsysperf_task_egress == 'direct' else []) }}
+  ansible.builtin.debug:
+    msg: "{{ _gaps }}"
+  when: _gaps | length > 0

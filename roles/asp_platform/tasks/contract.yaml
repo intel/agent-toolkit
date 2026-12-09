@@ -1,0 +1,100 @@
+#=========================== begin_copyright_notice ============================
+#
+# Copyright (C) 2026 Intel Corporation
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+#============================ end_copyright_notice =============================
+---
+# asp-cluster-env is what the charts and the dashboard read (docs/TOOLKIT_ONBOARDING.md §3).
+- name: "asp_platform | contract | The published contract"
+  kubernetes.core.k8s_info:
+    kind: ConfigMap
+    namespace: "{{ agentsysperf_sandbox_namespace }}"
+    name: asp-cluster-env
+  register: _asp_live_contract
+
+- name: "asp_platform | contract | Same major"
+  vars:
+    _live: "{{ ((_asp_live_contract.resources | first | default({})).data | default({})).AGENTSYSPERF_CONTRACT_VERSION | default('1') }}"
+  ansible.builtin.assert:
+    that: (_live | string).split('.') | first == '1'
+    fail_msg: "asp-cluster-env declares contract version {{ _live }}; this release writes version 1."
+    quiet: true
+
+- name: "asp_platform | contract | Driver node label, on that node only"
+  kubernetes.core.k8s:
+    state: patched
+    kind: Node
+    name: "{{ item }}"
+    definition:
+      metadata:
+        labels:
+          agentsysperf.intel.com/driver: "{{ 'true' if item == agentsysperf_driver_node else none }}"
+  loop: "{{ _asp_nodes }}"
+  when: agentsysperf_driver_node | length > 0
+
+- name: "asp_platform | contract | Assemble"
+  vars:
+    _proxy: >-
+      {{ ('http://' ~ _asp_proxy_ips[0] ~ ':' ~ _asp_proxy_port)
+         if agentsysperf_task_egress == 'proxy' and _asp_proxy_ips | length > 0 else '' }}
+    _llm:
+      OPENAI_API_BASE: "http://litellm.{{ _asp_litellm_ns }}.svc.cluster.local:4000"
+      AGENTSYSPERF_LLM_PATH: litellm
+      AGENTSYSPERF_GATEWAY_GUARDRAILS: "{{ guardrails_enabled | default(false) | bool | string | lower }}"
+      AGENTSYSPERF_GATEWAY_CACHE: "{{ litellm_cache_enabled | default(true) | bool | string | lower }}"
+      AGENTSYSPERF_GATEWAY_HYBRID_ROUTER: "{{ hybrid_router_enabled | default(false) | bool | string | lower }}"
+  ansible.builtin.set_fact:
+    _asp_contract: >-
+      {{ {'AGENTSYSPERF_CONTRACT_VERSION': '1',
+          'AGENTSYSPERF_DRIVER_IMAGE': _asp_driver_image,
+          'AGENTSYSPERF_IMAGE_PULL_POLICY': 'IfNotPresent',
+          'AGENTSYSPERF_DRIVER_SA': agentsysperf_driver_sa,
+          'AGENTSYSPERF_NODE_SELECTOR': (_asp_node_selector
+              | combine({'agentsysperf.intel.com/driver': 'true'} if agentsysperf_driver_node else {})) | to_json,
+          'AGENTSYSPERF_TOLERATIONS': '[]',
+          'AGENTSYSPERF_SOURCE_REF': _asp_source_ref if agentsysperf_image_source == 'build' else agentsysperf_image_tag,
+          'SANDBOX_ROUTER_URL': 'http://sandbox-router-svc.' ~ agentsysperf_sandbox_namespace ~ '.svc.cluster.local:8080',
+          'AGENTSYSPERF_DASHBOARD_URL': _asp_dashboard_url}
+         | combine({'AGENTSYSPERF_ROUTER_TOKEN_SECRET': 'asp-router-token', 'AGENTSYSPERF_ROUTER_TOKEN_SECRET_KEY': 'token'}
+                   if _asp_router_v1 | bool else {})
+         | combine(_llm if _asp_has_litellm | bool else {})
+         | combine({'AGENTSYSPERF_LLM_MODEL': 'openai/' ~ agentsysperf_llm_model}
+                   if _asp_has_litellm | bool and agentsysperf_llm_model | length > 0 else {})
+         | combine({'AGENTSYSPERF_NRI_OWNER': 'toolkit'} if _asp_nri_owner == 'toolkit' else {})
+         | combine({'AGENTSYSPERF_SANDBOX_NODES': agentsysperf_sandbox_nodes | to_json} if agentsysperf_sandbox_nodes | length > 0 else {})
+         | combine({'AGENTSYSPERF_SANDBOX_POOL': agentsysperf_sandbox_pool} if agentsysperf_sandbox_pool | length > 0 else {})
+         | combine({'AGENTSYSPERF_SANDBOX_NAMESERVERS': agentsysperf_public_nameservers | join(',')}
+                   if agentsysperf_task_egress == 'direct' and agentsysperf_public_nameservers | length > 0 else {})
+         | combine({'http_proxy': _proxy, 'https_proxy': _proxy, 'HTTP_PROXY': _proxy, 'HTTPS_PROXY': _proxy,
+                    'no_proxy': _asp_no_proxy, 'NO_PROXY': _asp_no_proxy} if _proxy else {})
+         | combine({'LANGFUSE_HOST': _asp_langfuse.resources[0].data.LANGFUSE_HOST | b64decode,
+                    'AGENTSYSPERF_LANGFUSE_UI_URL': _asp_langfuse_ui_url} if _asp_has_langfuse | bool else {})
+         | combine({'AGENTSYSPERF_PUSHGATEWAY': 'http://asp-pushgateway.' ~ agentsysperf_namespace ~ '.svc.cluster.local:9091',
+                    'AGENTSYSPERF_GRAFANA_URL': _asp_grafana_url} if agentsysperf_observability_enabled | bool else {}) }}
+
+# apply: keys this role never wrote (deploy/cluster/apply.sh's profile) are kept.
+- name: "asp_platform | contract | asp-cluster-env in both namespaces"
+  kubernetes.core.k8s:
+    state: present
+    apply: true
+    definition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: asp-cluster-env
+        namespace: "{{ item }}"
+        labels:
+          app.kubernetes.io/part-of: agentsysperf
+      data: "{{ _asp_contract }}"
+  loop:
+    - "{{ agentsysperf_sandbox_namespace }}"
+    - "{{ agentsysperf_namespace }}"
+
+- name: "asp_platform | contract | Published"
+  ansible.builtin.debug:
+    msg:
+      - "Contract asp-cluster-env in {{ agentsysperf_sandbox_namespace }} and {{ agentsysperf_namespace }}: {{ _asp_contract | length }} keys"
+      - "Driver image {{ _asp_driver_image }} (source {{ _asp_source_ref }})"
+      - "LLM path: {{ 'LiteLLM, model ' ~ (agentsysperf_llm_model or 'unset') if _asp_has_litellm | bool else 'none' }}"

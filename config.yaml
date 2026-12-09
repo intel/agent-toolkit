@@ -67,6 +67,21 @@ kuberay_enabled: false
 kuberay_namespace: "ray-system"
 kuberay_operator_version: "1.8.0"
 
+# --- AgentSysPerf (agent benchmarking; optional — disabled by default) ---
+# Needs pgvector max_connections >= 600 before pgvector is installed, e.g.
+# pgvector_parameters: {"max_connections": "600"}; the install checks it.
+agentsysperf_enabled: false
+agentsysperf_version: "v2.0.0rc4"                # AgentSysPerf release: its source (charts, Dockerfiles) is fetched into the env
+agentsysperf_repo_url: "https://github.com/intel/agentsysperf"
+agentsysperf_repo_dir: ""                        # a checkout of your own instead of the fetch
+agentsysperf_task_egress: "direct"               # direct: task pods resolve through agentsysperf_public_nameservers | proxy: the site proxy
+agentsysperf_public_nameservers: []
+agentsysperf_image_source: "build"               # build: on the nodes from the source | registry: agentsysperf_registry
+agentsysperf_dashboard_enabled: true             # https://agent-sysperf.<base_domain_name>/, Keycloak sign-in
+agentsysperf_dashboard_allowed_groups: []        # Keycloak groups; empty: the platform admin group
+agentsysperf_driver_node: ""                     # pin the driver to this node; empty: any node with the images
+agentsysperf_sandbox_nodes: []                   # task-pod nodes for run-streams ladders; empty: the driver's node
+
 # --- Istio mesh ---
 # Namespaces LiteLLM admits; add your own ambient-labelled agent namespace here.
 litellm_allowed_namespaces:

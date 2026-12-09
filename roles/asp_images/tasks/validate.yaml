@@ -1,0 +1,43 @@
+#=========================== begin_copyright_notice ============================
+#
+# Copyright (C) 2026 Intel Corporation
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+#============================ end_copyright_notice =============================
+---
+# Read-only.
+- name: "asp_images | validate | Images"
+  ansible.builtin.set_fact:
+    _asp_images: "{{ asp_images_dockerfiles.keys() | map('regex_replace', '^', 'agentsysperf-') | map('regex_replace', '$', ':' ~ _asp_image_tag) | list }}"
+
+- name: "asp_images | validate | containerd on each node"
+  ansible.builtin.include_tasks: tools.yaml
+
+- name: "asp_images | validate | Images on each node"
+  ansible.builtin.command:
+    argv: ["{{ _asp_bin[item.0] }}/nerdctl", --namespace, k8s.io, image, inspect, "{{ item.1 }}"]
+  delegate_to: "{{ item.0 }}"
+  become: true
+  loop: "{{ _asp_nodes | product(_asp_images) | list }}"
+  register: _asp_v_have
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: "asp_images | validate | Node labels"
+  kubernetes.core.k8s_info:
+    kind: Node
+    label_selectors: ["agentsysperf.intel.com/images={{ _asp_image_tag }}"]
+  register: _asp_v_labelled
+
+- name: "asp_images | validate | Report"
+  vars:
+    _missing: "{{ _asp_v_have.results | rejectattr('rc', 'equalto', 0) | map(attribute='item') | map('join', ': ') | list }}"
+    _labelled: "{{ _asp_v_labelled.resources | map(attribute='metadata.name') | list }}"
+  ansible.builtin.assert:
+    that:
+      - _missing | length == 0
+      - _asp_nodes | difference(_labelled) | length == 0
+    fail_msg: "AgentSysPerf images missing {{ _missing }}; nodes not labelled {{ _asp_nodes | difference(_labelled) }}."
+    success_msg: "AgentSysPerf images {{ _asp_images | join(', ') }} on {{ _labelled | join(', ') }}."

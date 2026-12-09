@@ -39,6 +39,7 @@ A default `install agent-toolkit` brings up platform, model serving, and this to
 | **Agent Sandbox** | On | Isolated pods for agent actions, off the host |
 | **OpenShell** | Off | Policy layer on the Agent Sandbox. Set `openshell_enabled: true` at install — [OpenShell](docs/reference/openshell.md) |
 | **KubeRay** | Off | Distributes Python tasks across worker pods. Set `kuberay_enabled: true` |
+| **AgentSysPerf** | Off | Agent benchmarks with their system cost. Set `agentsysperf_enabled: true` — [AgentSysPerf](docs/reference/agentsysperf.md) |
 | **Keycloak realm** | On | Creates an `agent-toolkit` realm on the platform Keycloak; does not deploy Keycloak itself. Set `keycloak_agent_config_enabled: false` to skip it |
 | **Langfuse** | On with LiteLLM | Trace UI for each LLM call: prompt, tokens, latency, and the model that served the request |
 

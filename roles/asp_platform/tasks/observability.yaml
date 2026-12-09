@@ -1,0 +1,63 @@
+#=========================== begin_copyright_notice ============================
+#
+# Copyright (C) 2026 Intel Corporation
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+#============================ end_copyright_notice =============================
+---
+- name: "asp_platform | observability | ServiceMonitor CRD"
+  kubernetes.core.k8s_info:
+    api_version: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+    name: servicemonitors.monitoring.coreos.com
+  register: _asp_sm_crd
+  when: agentsysperf_observability_enabled | bool
+
+- name: "asp_platform | observability | Pushgateway that runs push to"
+  kubernetes.core.k8s:
+    state: present
+    definition: >-
+      {{ lookup('ansible.builtin.file', 'pushgateway.yaml') | from_yaml_all | select | list
+         | rejectattr('kind', 'equalto', 'ServiceMonitor' if _asp_sm_crd.resources | default([]) | length == 0 else '') | list }}
+  when: agentsysperf_observability_enabled | bool
+
+# The platform Grafana loads grafana_dashboard="1" ConfigMaps from every namespace.
+- name: "asp_platform | observability | Grafana dashboards"
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: "{{ item.name }}"
+        namespace: "{{ agentsysperf_namespace }}"
+        labels:
+          grafana_dashboard: "1"
+      data: "{{ {item.file: lookup('ansible.builtin.file', _asp_repo ~ '/monitoring/grafana/dashboards/' ~ item.file)} }}"
+  loop:
+    - {name: asp-grafana-dashboard, file: agentsysperf_dashboard.json}
+    - {name: asp-grafana-streams, file: asp_streams_compare.json}
+  loop_control:
+    label: "{{ item.name }}"
+  when: agentsysperf_observability_enabled | bool
+
+# LiteLLM already traces to Langfuse; the dashboard's trace page reads with the same keys.
+- name: "asp_platform | observability | Langfuse keys"
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: asp-langfuse
+        namespace: "{{ item }}"
+      type: Opaque
+      data:
+        LANGFUSE_PUBLIC_KEY: "{{ _asp_langfuse.resources[0].data.LANGFUSE_PUBLIC_KEY }}"
+        LANGFUSE_SECRET_KEY: "{{ _asp_langfuse.resources[0].data.LANGFUSE_SECRET_KEY }}"
+  loop:
+    - "{{ agentsysperf_namespace }}"
+    - "{{ agentsysperf_sandbox_namespace }}"
+  no_log: true
+  when: _asp_has_langfuse | bool
