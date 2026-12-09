@@ -26,7 +26,7 @@ Set `pgvector_parameters` before pgvector is installed; on an existing install, 
 ./toolkit_manager.sh install agent-toolkit
 ```
 
-On a running toolkit, install only AgentSysPerf:
+On a running toolkit, add AgentSysPerf without the full agent-toolkit install:
 
 ```bash
 ./toolkit_manager.sh install asp_dashboard

@@ -13,7 +13,8 @@
     dest: "{{ env_dir }}/agentsysperf"
     version: "{{ agentsysperf_version }}"
     force: true
-  when: not agentsysperf_repo_dir
+  # Install only: teardown needs no source, and validate keeps the checkout as it is.
+  when: not agentsysperf_repo_dir and component_action | default('install') == 'install'
   check_mode: false
 
 - name: "agentsysperf | facts | Source ref of the checkout"

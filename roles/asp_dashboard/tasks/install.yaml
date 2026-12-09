@@ -35,6 +35,9 @@
       baseUrlPath: ""
       ingress:
         enabled: false
+      # The gateway-only policy above admits the gateway; the chart's would admit ingress-nginx.
+      networkPolicy:
+        enabled: false
       persistence:
         mode: ephemeral
       postgresql:
