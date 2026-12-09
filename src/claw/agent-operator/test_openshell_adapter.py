@@ -1082,6 +1082,13 @@ class RemoteToolTest(unittest.TestCase):
         self.assertEqual(dict(client._stub.tool_providers["mcp-github-remote"].credentials),
                          {"MCP_GITHUB_REMOTE_GITHUB_TOKEN": "ghp_" + "y" * 36})
 
+    def test_a_resumed_agent_picks_up_a_connection_saved_while_it_slept(self):
+        a, client, *_ = _adapter(client=_Client(exists=True), tools=REMOTE, secrets=VALUES)
+        client.phase = 7
+        with mock.patch.object(oa.time, "sleep"):
+            a.resume(_remote_ctx())
+        self.assertIn("mcp-github-remote", client._stub.tool_providers)
+
     def test_a_running_sandbox_gets_the_provider_attached_and_loses_a_removed_one(self):
         a, client, *_ = _adapter(tools=REMOTE, secrets=VALUES)
         client._stub.sandbox_providers = ["genai-gateway", "mcp-old-tool"]

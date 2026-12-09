@@ -527,6 +527,8 @@ class OpenShellAdapter:
             self.client.wait_ready(ctx.name, workspace=ctx.namespace)
             time.sleep(RESUME_HOLD_SECONDS)
             if self.ready(ctx):
+                # Connections saved or removed while it slept: providers and config catch up.
+                self._refresh(ctx)
                 return
         raise RuntimeError(f"the sandbox of '{ctx.name}' does not stay ready; kopf retries the resume")
 
