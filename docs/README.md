@@ -64,6 +64,7 @@ Edit YAML under `env/local/` and re-run `install`.
 | [OpenShell](reference/openshell.md) | Policy around that code (off by default) |
 | [KubeRay](reference/kuberay.md) | Ray jobs in the cluster (off by default) |
 | [SVS-VAMANA vector index](reference/redis-svs-vamana.md) | When and how agents use the SVS-VAMANA vector index in the shared Redis 8 |
+| [AgentSysPerf](reference/agentsysperf.md) | Agent benchmarks with their system cost (off by default) |
 
 To report a bug or change the toolkit, see [Contributing](../CONTRIBUTING.md).
 
