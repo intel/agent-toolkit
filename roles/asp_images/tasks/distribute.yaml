@@ -16,13 +16,17 @@
   become: true
   changed_when: true
 
+# No privilege escalation: fetch with it reads the file through base64 in memory
+# (33 min for ~500 MB, 20 s without); the tarball is world-readable. A variable, not the
+# become keyword, because the inventory's ansible_become outranks the keyword.
 - name: "asp_images | distribute | Fetch to this host"
   ansible.builtin.fetch:
     src: "{{ _asp_bk_dir }}/images-{{ _asp_image_tag }}.tar"
     dest: "{{ env_dir | default(playbook_dir) }}/logs/agentsysperf-images-{{ _asp_image_tag }}.tar"
     flat: true
   delegate_to: "{{ _asp_build_node }}"
-  become: true
+  vars:
+    ansible_become: false
 
 - name: "asp_images | distribute | Directory on each node"
   ansible.builtin.file:
