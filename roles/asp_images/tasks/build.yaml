@@ -92,16 +92,36 @@
       {{ _asp_repo if (hostvars[_asp_build_node].ansible_connection | default('ssh')) == 'local'
          else _asp_bk_dir ~ '/src' }}
 
-- name: "asp_images | build | Copy the checkout to the build node"
-  ansible.builtin.copy:
-    src: "{{ _asp_repo }}/"
-    dest: "{{ _asp_bk_dir }}/src/"
-    mode: preserve
+# One archive: a directory copy sends its ~600 files one at a time (about 11 min).
+- name: "asp_images | build | Pack the checkout"
+  ansible.builtin.command:
+    argv: [tar, -C, "{{ _asp_repo }}", --owner=0, --group=0, -czf, "{{ env_dir | default(playbook_dir) }}/logs/agentsysperf-src.tgz", .]
+  changed_when: true
+  when: _asp_ctx != _asp_repo
+
+- name: "asp_images | build | Context directory on the build node"
+  ansible.builtin.file:
+    path: "{{ _asp_bk_dir }}/src"
+    state: directory
+    mode: "0755"
   delegate_to: "{{ _asp_build_node }}"
   become: true
   when: _asp_ctx != _asp_repo
 
-- name: "asp_images | build | {{ item.key }}"
+- name: "asp_images | build | Copy the checkout to the build node"
+  ansible.builtin.unarchive:
+    src: "{{ env_dir | default(playbook_dir) }}/logs/agentsysperf-src.tgz"
+    dest: "{{ _asp_bk_dir }}/src/"
+  delegate_to: "{{ _asp_build_node }}"
+  become: true
+  when: _asp_ctx != _asp_repo
+
+- name: "asp_images | build | Drop the local archive"
+  ansible.builtin.file:
+    path: "{{ env_dir | default(playbook_dir) }}/logs/agentsysperf-src.tgz"
+    state: absent
+
+- name: "asp_images | build | Build the images"
   vars:
     _proxy_args: >-
       {{ ['http_proxy', 'https_proxy', 'no_proxy', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY']
