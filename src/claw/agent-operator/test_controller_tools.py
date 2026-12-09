@@ -79,3 +79,20 @@ class ResolveTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class ToolEventTest(unittest.TestCase):
+    """A Tool change re-wires only the agents whose tools it changes."""
+
+    def test_only_agents_with_a_changed_tool_are_re_wired(self):
+        alice = {"owner": {"username": "alice"}, "skills": ["alice-jira"]}
+        bob = {"owner": {"username": "bob"}, "skills": ["shell"]}
+        everyone = {"owner": {"username": "carol"}, "skills": ["memory"]}
+        before = {"memory": {"url": URL, "alwaysOn": True, "aliases": []}}
+        after = {**before, "alice-jira": {"url": "https://jira.example.com/mcp", "owner": "alice", "aliases": []}}
+        self.assertNotEqual(C._agent_tools(alice, before), C._agent_tools(alice, after))
+        self.assertEqual(C._agent_tools(bob, before), C._agent_tools(bob, after))
+        self.assertEqual(C._agent_tools(everyone, before), C._agent_tools(everyone, after))
+        # Another user listing alice's tool gets nothing from it.
+        self.assertEqual(C._agent_tools({"owner": {"username": "bob"}, "skills": ["alice-jira"]}, after),
+                         {"memory": before["memory"]})

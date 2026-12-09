@@ -821,40 +821,66 @@ def connection_secret(username, name):
     return f"{username}-{name.replace('_', '-')}"
 
 
-def _tool_secret(spec, tool, credentials, logger):
-    """{key: value} for a remote Tool's keys, or None (never raises, never logs a value).
+CONNECTION_LABEL = "intel-stack.io/connection"
+_HEADER_VALUE_RE = re.compile(r"^[\x20-\x7e]{1,8192}$")  # one header line: no CR/LF or controls
 
-    A Tool's secretRef holds them (an organisation's, or a user's own connection). Otherwise
-    each user brings their own: their connection named after the tool."""
+
+def _connection_ok(meta, username, name):
+    """A user's connection Secret is the console's, theirs, and for this connection: a Secret
+    that merely has the right name is not enough."""
+    labels = meta.labels or {}
+    return (labels.get("app.kubernetes.io/managed-by") == "agent-backend" and labels.get("intel-stack.io/owner") == username
+            and labels.get(CONNECTION_LABEL) == name)
+
+
+def _tool_secret(spec, tool, credentials, logger, owner=None):
+    """({key: value}, version) for a remote Tool's keys, or None (never raises, never logs a value).
+
+    A Tool's secretRef holds them: an organisation's, or, for a user's own Tool (`owner`), their
+    connection. Otherwise each user brings their own: their connection named after the tool."""
     ref = credentials.get("secretRef")
     if ref:
         where, secret = ref["namespace"], ref["name"]
+        check = (owner, secret[len(owner) + 1:]) if owner else None
     else:
-        where, secret = _owner_ns(spec), connection_secret(_owner_username(spec), tool)
+        username = _owner_username(spec)
+        where, secret, check = _owner_ns(spec), connection_secret(username, tool), (username, tool)
     try:
         # By name, so the operator needs no Secret list anywhere.
-        data = kubernetes.client.CoreV1Api().read_namespaced_secret(secret, where).data or {}
+        obj = kubernetes.client.CoreV1Api().read_namespaced_secret(secret, where)
     except kubernetes.client.ApiException as e:
         logger.warning(f"tool '{tool}': " + ("no connection yet" if e.status == 404 else
                        f"secret '{secret}' could not be read ({e.status})") + "; it is left out")
         return None
-    values, missing = {}, []
+    if check and not _connection_ok(obj.metadata, *check):
+        logger.warning(f"tool '{tool}': secret '{secret}' is not that user's connection for it; it is left out")
+        return None
+    data, values, missing = obj.data or {}, {}, []
     for k in credentials["keys"]:
-        raw = data.get(k["key"])
-        value = base64.b64decode(raw).decode().strip() if raw else ""
-        if value:
+        try:
+            value = base64.b64decode(data.get(k["key"]) or "").decode().strip()
+        except (ValueError, UnicodeDecodeError):
+            value = ""
+        if _HEADER_VALUE_RE.match(value):
             values[k["key"]] = value
         else:
             missing.append(k["key"])
     if missing:
-        logger.warning(f"tool '{tool}': secret '{secret}' lacks {', '.join(missing)}; it is left out")
+        logger.warning(f"tool '{tool}': secret '{secret}' lacks a usable {', '.join(missing)}; it is left out")
         return None
-    return values
+    return values, obj.metadata.resource_version or ""
 
 
 def _tool_table():
     """The adapter's view of the Tools; the watch below keeps it current."""
     return _tools if _tools is not None else _refresh_tools(logging.getLogger(__name__))
+
+
+def _agent_tools(spec, table):
+    """{skill: entry} of the Registered Tools this agent has under `table`."""
+    skills = spec.get("skills", ["shell", "read_file", "list_files"])
+    username = (spec.get("owner") or {}).get("username")
+    return {s: table[s] for s in openshell_adapter.requested_tools(skills, username, table or {})}
 
 
 @kopf.on.event(API_GROUP, API_VERSION, TOOL_PLURAL)
@@ -863,12 +889,17 @@ def on_tool_event(logger, **_):
     before = _tools
     if _refresh_tools(logger) == before or before is None:
         return
+    after = _tools
     agents = kubernetes.client.CustomObjectsApi().list_cluster_custom_object(
         API_GROUP, API_VERSION, AGENT_PLURAL).get("items", [])
     for agent in agents:
         name, spec = agent["metadata"]["name"], agent.get("spec") or {}
         if (spec.get("desiredState") == "Suspended" or (agent.get("status") or {}).get("phase") != "Running"
                 or not _managed(spec, agent["metadata"]["namespace"])):
+            continue
+        # Only agents whose own tools changed: users make Tools (connections), and one user's
+        # must never restart everyone's agents.
+        if _agent_tools(spec, before) == _agent_tools(spec, after):
             continue
         try:
             _get_adapter(spec).update(AgentContext(name, spec, logger))

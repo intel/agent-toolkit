@@ -193,7 +193,9 @@ def _adapter(env=None, client=None, workspaces=None, mesh=False, litellm=None, t
 
     core = types.SimpleNamespace(
         k8s=types.SimpleNamespace(client=k8s), tools=lambda: {**TOOLS, **(tools or {})}, mesh_ambient=mesh,
-        tool_secret=lambda spec, tool, creds, logger: (secrets or {}).get(tool),
+        # (values, version): the version follows the values, as a Secret's resourceVersion does.
+        tool_secret=lambda spec, tool, creds, logger, owner=None: (
+            ((secrets or {})[tool], json.dumps((secrets or {})[tool], sort_keys=True)) if tool in (secrets or {}) else None),
         identity_proxy_port_base=8901, identity_proxy_port_span=16,
         apply_identity_proxy=apply_identity_proxy,
         scale_identity_proxy=lambda ns, replicas, logger: client.calls.append(f"proxy={replicas}"))
@@ -1035,6 +1037,7 @@ class RemoteToolTest(unittest.TestCase):
         servers, _ = a._mcp_wiring(_remote_ctx())
         self.assertNotIn("github-remote", servers)
 
+    @mock.patch.object(oa, "resolves_publicly", lambda host: True)
     def test_a_connection_s_tool_gets_each_key_in_its_header(self):
         a, *_ = _adapter(tools=OWN, secrets={"vkumar4-jira": {"JIRA_TOKEN": "t0k", "JIRA_TENANT": "acme"}})
         ctx = _ctx(skills=("vkumar4-jira",))
@@ -1045,11 +1048,52 @@ class RemoteToolTest(unittest.TestCase):
         self.assertEqual([(c.header_name, c.auth_style) for c in profile.credentials],
                          [("authorization", "bearer"), ("x-tenant", "header")])
 
+    @mock.patch.object(oa, "resolves_publicly", lambda host: True)
     def test_a_connection_s_tool_is_never_another_user_s(self):
         a, *_ = _adapter(tools=OWN, secrets={"vkumar4-jira": {"JIRA_TOKEN": "t", "JIRA_TENANT": "a"}})
         ctx = _ctx(username="other", skills=("vkumar4-jira",))
         self.assertEqual(a._remote_tools(ctx), [])
         self.assertNotIn("vkumar4-jira", a._mcp_wiring(ctx)[0])
+
+    def test_a_connection_s_tool_whose_host_resolves_privately_is_left_out(self):
+        a, *_ = _adapter(tools=OWN, secrets={"vkumar4-jira": {"JIRA_TOKEN": "t", "JIRA_TENANT": "a"}})
+        ctx = _ctx(skills=("vkumar4-jira",))
+        with mock.patch.object(oa, "resolves_publicly", lambda host: False):
+            self.assertEqual(a._remote_tools(ctx), [])
+        self.assertTrue(any("public" in w for w in ctx.logger.warnings))
+
+    def test_only_public_addresses_count_as_public(self):
+        def resolving(*addrs):
+            return lambda *a, **k: [(2, 1, 6, "", (x, 443)) for x in addrs]
+        for addrs, want in ((("140.82.112.21",), True), (("10.233.0.1",), False), (("140.82.112.21", "127.0.0.1"), False),
+                            (("169.254.169.254",), False), (("100.64.0.1",), False), (("198.18.0.7",), False),
+                            (("::1",), False), (("fd00::1",), False), ((), False)):
+            with mock.patch.object(oa.socket, "getaddrinfo", resolving(*addrs)):
+                self.assertEqual(oa.resolves_publicly("x.example.com"), want, addrs)
+        with mock.patch.object(oa.socket, "getaddrinfo", side_effect=OSError("NXDOMAIN")):
+            self.assertFalse(oa.resolves_publicly("nope.example.com"))
+
+    def test_two_tools_whose_placeholders_would_collide_never_share_one(self):
+        two = {"a-b": {**REMOTE["github-remote"], "credentials": {"keys": [{"key": "C", "header": "authorization", "style": "bearer"}], "secretRef": None}},
+               "a_b": {**REMOTE["github-remote"], "url": "https://other.example.com/mcp",
+                       "credentials": {"keys": [{"key": "C", "header": "authorization", "style": "bearer"}], "secretRef": None}}}
+        a, *_ = _adapter(tools=two, secrets={"a-b": {"C": "one"}, "a_b": {"C": "two"}})
+        ctx = _ctx(skills=("a-b", "a_b"))
+        self.assertEqual([t["name"] for t in a._remote_tools(ctx)], ["a-b"])
+
+    def test_risky_headers_and_url_expansions_are_refused(self):
+        for header in ("Host", "Content-Length", "Transfer-Encoding", "Proxy-Authorization", "Cookie", "Connection"):
+            self.assertIsNone(oa.normalize_credentials({"keys": [{"key": "K", "header": header}]}), header)
+        self.assertIsNotNone(oa.normalize_credentials({"keys": [{"key": "K", "header": "X-Api-Key", "style": "header"}]}))
+        for url in ("https://x.example.com/${OPENCLAW_GATEWAY_TOKEN}", "https://x.example.com/a{b}", 'https://x.example.com/"x'):
+            self.assertIsNone(oa.REMOTE_URL_RE.match(url), url)
+
+    def test_the_provider_label_holds_nothing_derived_from_a_value(self):
+        a, client, *_ = _adapter(tools=REMOTE, secrets=VALUES)
+        a._sync_tool_providers(_remote_ctx())
+        label = dict(client._stub.tool_providers["mcp-github-remote"].metadata.labels)[oa.TOOL_VALUES_SHA_LABEL]
+        import hashlib
+        self.assertNotEqual(label, hashlib.sha256(json.dumps(VALUES["github-remote"], sort_keys=True).encode()).hexdigest()[:16])
 
     def test_the_web_allowlist_gives_way_to_a_remote_tool_s_host(self):
         a, *_ = _adapter(tools=REMOTE, secrets=VALUES)

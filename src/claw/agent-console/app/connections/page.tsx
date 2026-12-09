@@ -17,6 +17,8 @@ import { useRegisteredTools, type RegisteredTool } from "@/lib/useRegisteredTool
 const NAME_RE = /^[a-z0-9]([-a-z0-9]{0,21}[a-z0-9])?$/;
 const KEY_RE = /^[A-Z][A-Z0-9_]{0,62}$/;
 const HEADER_RE = /^[A-Za-z0-9-]{1,64}$/;
+const RESERVED_HEADERS = ["host", "content-length", "content-type", "transfer-encoding", "connection",
+  "keep-alive", "upgrade", "te", "trailer", "expect", "cookie"];
 
 async function call(method: string, path: string, body?: unknown) {
   const res = await fetch(path, {
@@ -181,10 +183,12 @@ function NewServer({ taken, onChanged }: { taken: string[]; onChanged: (m: strin
   function problem(): string {
     if (!NAME_RE.test(name)) return "Name: lowercase letters, digits and '-', up to 23 (e.g. jira).";
     if (taken.includes(name)) return `'${name}' is already a tool's or connection's name.`;
-    if (!/^https:\/\/[^/\s]+\.[a-z]{2,63}(:\d+)?(\/\S*)?$/i.test(url.trim()) || /^https:\/\/[^/:]*\.(svc|local|internal|localhost)([:/]|$)/i.test(url.trim())) return "URL: an https:// address on a public host name.";
+    if (!/^https:\/\/[^/\s]+\.[a-z]{2,63}(:\d+)?(\/\S*)?$/i.test(url.trim()) || /^https:\/\/[^/:]*\.(svc|local|internal|localhost)([:/]|$)/i.test(url.trim()) || /[${}"'<>`|^\\]/.test(url)) return "URL: an https:// address on a public host name.";
     for (const r of rows) {
       if (!KEY_RE.test(r.key)) return `Key '${r.key}': upper-case letters, digits and '_', e.g. JIRA_TOKEN.`;
       if (!HEADER_RE.test(r.header)) return `Key ${r.key}: the header is letters, digits and '-'.`;
+      const h = r.header.toLowerCase();
+      if (RESERVED_HEADERS.includes(h) || h.startsWith("proxy-")) return `Key ${r.key}: header ${r.header} cannot carry a key.`;
       if (!r.value.trim()) return `Key ${r.key} has no value.`;
     }
     return "";

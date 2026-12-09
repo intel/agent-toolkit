@@ -562,8 +562,14 @@ const KEY_RE = /^[A-Z][A-Z0-9_]{0,62}$/;
 const HEADER_RE = /^[A-Za-z0-9-]{1,64}$/;
 const VALUE_RE = /^[\x20-\x7e]{1,8192}$/;  // one header value: no line breaks or controls
 // HTTPS to a public host name: never an IP, never an in-cluster or local name.
-const REMOTE_URL_RE = /^https:\/\/(?=[^/:]*[a-z])(?![^/:]*\.(svc|local|internal|localhost|cluster\.local)(?=[:/]|$))([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(:[0-9]{1,5})?(\/[^\s]*)?$/;
+// No ${...}, quotes or angle brackets in the path: OpenClaw expands ${ENV} in its config.
+const REMOTE_URL_RE = /^https:\/\/(?=[^/:]*[a-z])(?![^/:]*\.(svc|local|internal|localhost|cluster\.local)(?=[:/]|$))([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(:[0-9]{1,5})?(\/[^\s${}\\"'<>^`|]*)?$/;
+// Headers a key may not set: they frame or route the request, or belong to a proxy.
+const RESERVED_HEADERS = new Set(["host", "content-length", "content-type", "transfer-encoding", "connection",
+  "keep-alive", "upgrade", "te", "trailer", "expect", "cookie"]);
 const MAX_KEYS = 8;
+// Each own server is a cluster-wide Tool: a bound per user.
+export const MAX_CONNECTIONS = 20;
 
 export interface ConnectionKey { key: string; header: string; style: "bearer" | "header" }
 export interface ConnectionServer { url: string; transport: "sse" | "streamable-http"; keys: ConnectionKey[] }
@@ -604,6 +610,7 @@ export function validateServer(server: unknown): ConnectionServer {
     const style = k?.style ?? "bearer";
     if (!KEY_RE.test(key)) badRequest(`key '${key}': upper-case letters, digits and '_', starting with a letter`);
     if (!HEADER_RE.test(header)) badRequest(`key '${key}': header must be letters, digits and '-'`);
+    if (RESERVED_HEADERS.has(header) || header.startsWith("proxy-")) badRequest(`key '${key}': header '${header}' cannot carry a key`);
     if (style !== "bearer" && style !== "header") badRequest(`key '${key}': style bearer or header`);
     if (keys.some((x) => x.key === key)) badRequest(`key '${key}' is listed twice`);
     if (keys.some((x) => x.header === header)) badRequest(`header '${header}' is used by two keys`);
@@ -695,6 +702,9 @@ function toolTakingKeys(tools: any[], skill: string): any {
 export async function createConnection(username: string, name: string, rawValues: unknown,
                                        server: ConnectionServer | undefined, allowed: (skill: string) => boolean) {
   const ns = await ensureOwnerNamespace(username);
+  if ((await listConnections(username)).length >= MAX_CONNECTIONS) {
+    throw Object.assign(new Error(`at most ${MAX_CONNECTIONS} connections; delete one first`), { status: 409 });
+  }
   const tools = await rawTools();
   let skill = name, keys: string[];
   if (server) {
@@ -783,8 +793,14 @@ export async function deleteConnection(username: string, name: string) {
       }, MERGE_PATCH);
       agentsUpdated++;
     }
-    await customObjects().deleteClusterCustomObject({ group: GROUP, version: VERSION, plural: "tools", name: skill })
-      .catch((e: any) => { if (apiError(e).code !== 404) throw e; });
+    // Only ever the caller's own Tool (the admission policy also allows only owned ones).
+    const tool: any = await customObjects().getClusterCustomObject({ group: GROUP, version: VERSION, plural: "tools", name: skill })
+      .catch((e: any) => { if (apiError(e).code === 404) return null; throw e; });
+    if (tool && tool.spec?.owner !== username) throw Object.assign(new Error(`'${skill}' is not your connection`), { status: 403 });
+    if (tool) {
+      await customObjects().deleteClusterCustomObject({ group: GROUP, version: VERSION, plural: "tools", name: skill })
+        .catch((e: any) => { if (apiError(e).code !== 404) throw e; });
+    }
   }
   await coreApi().deleteNamespacedSecret({ name: secret, namespace: ns }).catch((e) => {
     if (apiError(e).code !== 404) throw e;

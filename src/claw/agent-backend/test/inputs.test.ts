@@ -95,7 +95,11 @@ test("an own server is https to a public host with 1 to 8 keys, each in its own 
                      { url: "https://mcp-x.default.svc/mcp", keys: k }, { url: "https://localhost/mcp", keys: k },
                      { url: "https://mcp.example.com", keys: [] }, { url: "https://mcp.example.com", keys: k, transport: "ws" },
                      { url: "https://mcp.example.com", keys: [{ key: "t" }] }, { url: "https://mcp.example.com", keys: [{ key: "A" }, { key: "B" }] },
-                     { url: "https://mcp.example.com", keys: [{ key: "A", header: "a b" }] }, null]) {
+                     { url: "https://mcp.example.com", keys: [{ key: "A", header: "a b" }] },
+                     { url: "https://mcp.example.com/${OPENCLAW_GATEWAY_TOKEN}", keys: k }, { url: 'https://mcp.example.com/"x', keys: k },
+                     { url: "https://mcp.example.com", keys: [{ key: "A", header: "Host" }] },
+                     { url: "https://mcp.example.com", keys: [{ key: "A", header: "Proxy-Authorization" }] },
+                     { url: "https://mcp.example.com", keys: [{ key: "A", header: "Content-Length" }] }, null]) {
     assert.throws(() => validateServer(bad), (e: any) => e.status === 400, JSON.stringify(bad));
   }
 });

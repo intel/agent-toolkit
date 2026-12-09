@@ -13,10 +13,12 @@ program is (command, config, port, binaries) comes from the harness, in harness.
 """
 import base64
 import hashlib
+import ipaddress
 import json
 import os
 import pathlib
 import re
+import socket
 import time
 import urllib.error
 import urllib.parse
@@ -34,13 +36,16 @@ GITHUB_TOKEN_CRED_FILE = "github_token"
 TOOL_PROVIDER_PREFIX = "mcp-"
 TOOL_PROFILE_PREFIX = "eat-mcp-"
 TOOL_LABEL = "intel-stack.io/tool"
-TOOL_VALUES_SHA_LABEL = "intel-stack.io/values-sha256"
+TOOL_VALUES_SHA_LABEL = "intel-stack.io/values-revision"
 _KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,62}$")
 _HEADER_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 # A remote MCP server: HTTPS to a public host name, never an IP or an in-cluster name.
 REMOTE_URL_RE = re.compile(
     r"^https://(?=[^/:]*[a-z])(?![^/:]*\.(svc|local|internal|localhost)(?=[:/]|$))"
-    r"([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(:[0-9]{1,5})?(/[^\s]*)?$")
+    r"([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(:[0-9]{1,5})?(/[^\s${}\\\"'<>^`|]*)?$")
+# Headers a key may not set: they frame or route the request, or belong to a proxy.
+RESERVED_HEADERS = frozenset({"host", "content-length", "content-type", "transfer-encoding", "connection",
+                              "keep-alive", "upgrade", "te", "trailer", "expect", "cookie"})
 # OpenShell's auth styles: "bearer" sends "Bearer <value>", "header" the value as it is.
 CREDENTIAL_STYLES = ("bearer", "header")
 OPERATOR_LABELS = {"app.kubernetes.io/managed-by": "agent-operator"}
@@ -247,6 +252,7 @@ def normalize_credentials(credentials):
         key, header = (k or {}).get("key", ""), ((k or {}).get("header") or "authorization").lower()
         style = (k or {}).get("style") or "bearer"
         if not _KEY_RE.match(key) or not _HEADER_RE.match(header) or style not in CREDENTIAL_STYLES \
+                or header in RESERVED_HEADERS or header.startswith("proxy-") \
                 or key in seen or header in {h["header"] for h in keys}:
             return None
         seen.add(key)
@@ -255,6 +261,29 @@ def normalize_credentials(credentials):
         return None
     ref = credentials.get("secretRef")
     return {"keys": keys, "secretRef": ref if isinstance(ref, dict) and ref.get("name") else None}
+
+
+def resolves_publicly(host):
+    """True if every address `host` resolves to is a public one. A user's own server must not be a
+    public name for a private address (e.g. 10.0.0.5.nip.io): the sandbox would reach in-cluster
+    services through it. A name that does not resolve is not public either."""
+    try:
+        infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
+    except (OSError, UnicodeError):
+        return False
+    addrs = {i[4][0] for i in infos}
+    return bool(addrs) and all(ipaddress.ip_address(a.split("%")[0]).is_global for a in addrs)
+
+
+def requested_tools(skills, username, registry):
+    """The Registered Tools an agent has: its skills, their aliases, and the always-on ones.
+    Each entry's aliases are already conflict-free. A user's own Tool (a console connection,
+    `owner`) is only ever their agents'."""
+    registry = {s: e for s, e in registry.items() if not e.get("owner") or e["owner"] == username}
+    requested = set(skills or [])
+    requested |= {s for s, e in registry.items()
+                  if e.get("alwaysOn") or requested & set(e.get("aliases") or [])}
+    return sorted(requested & set(registry))
 
 
 def _covers(domain, host):
@@ -446,14 +475,16 @@ class OpenShellAdapter:
         """A provider per remote tool with its keys, made or given new values; attached to, and
         the ones no longer wanted detached from and deleted with, `sandbox` when it exists.
 
-        Returns the wanted provider names. A hash of the values, a label, tells new values apart
-        without reading the stored ones back."""
+        Returns the wanted provider names. A label from the Secret's resourceVersion and the key
+        names tells new values apart without reading the stored ones back, and holds nothing
+        derived from a value (a hash of a short value could be guessed)."""
         pb, dm = self._pb()
         scope, wanted = self._scope(ctx), []
         for tool in self._remote_tools(ctx):
             name = TOOL_PROVIDER_PREFIX + tool["name"]
             self._ensure_tool_profile(ctx, tool)
-            sha = hashlib.sha256(json.dumps(tool["values"], sort_keys=True).encode()).hexdigest()[:16]
+            sha = hashlib.sha256(json.dumps({"version": tool["version"], "keys": sorted(tool["values"])},
+                                            sort_keys=True).encode()).hexdigest()[:16]
             labels = {**OPERATOR_LABELS, TOOL_LABEL: tool["name"], TOOL_VALUES_SHA_LABEL: sha}
             provider = dm.Provider(metadata=dm.ObjectMeta(name=name, labels=labels),
                                    type=TOOL_PROFILE_PREFIX + tool["name"], profile_workspace=ctx.namespace,
@@ -820,15 +851,7 @@ class OpenShellAdapter:
 
     @staticmethod
     def _requested_tools(ctx, registry):
-        """The Registered Tools this agent has: its skills, their aliases, and the always-on ones.
-        Each entry's aliases are already conflict-free. A user's own Tool (a console connection,
-        `owner`) is only ever their agents'."""
-        username = ((ctx.spec or {}).get("owner") or {}).get("username")
-        registry = {s: e for s, e in registry.items() if not e.get("owner") or e["owner"] == username}
-        requested = set(ctx.skills or [])
-        requested |= {s for s, e in registry.items()
-                      if e.get("alwaysOn") or requested & set(e.get("aliases") or [])}
-        return sorted(requested & set(registry))
+        return requested_tools(ctx.skills, ((ctx.spec or {}).get("owner") or {}).get("username"), registry)
 
     def _remote_tools(self, ctx):
         """[{name, url, transport, credentials, values}] of the agent's remote Tools whose keys
@@ -836,14 +859,24 @@ class OpenShellAdapter:
         cached = getattr(ctx, "_remote_tools", None)
         if cached is not None:
             return cached
-        registry, found = self.core.tools(), []
+        registry, found, envs = self.core.tools(), [], set()
         for skill in self._requested_tools(ctx, registry):
             entry = registry[skill]
             if not entry.get("credentials"):
                 continue
-            values = self.core.tool_secret(ctx.spec, skill, entry["credentials"], ctx.logger)
-            if values:
-                found.append({**entry, "name": skill, "values": values})
+            names = {_key_env(skill, k["key"]) for k in entry["credentials"]["keys"]}
+            if names & envs:  # e.g. tools a-b and a_b: one placeholder must never mean two values
+                ctx.logger.warning(f"agent '{ctx.name}': tool '{skill}' has a key name another tool has; it is left out")
+                continue
+            if entry.get("owner") and not resolves_publicly(urllib.parse.urlsplit(entry["url"]).hostname or ""):
+                ctx.logger.warning(f"agent '{ctx.name}': tool '{skill}': its host does not resolve to public "
+                                   "addresses only; it is left out")
+                continue
+            got = self.core.tool_secret(ctx.spec, skill, entry["credentials"], ctx.logger, owner=entry.get("owner"))
+            if got:
+                values, version = got
+                envs |= names
+                found.append({**entry, "name": skill, "values": values, "version": version})
         ctx._remote_tools = found
         return found
 

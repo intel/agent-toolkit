@@ -78,3 +78,52 @@ class ReadSecretKeyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class ConnectionSecretTest(unittest.TestCase):
+    """A connection's values come only from that user's console-made Secret for that connection."""
+    SPEC = {"owner": {"username": "alice", "principal": "alice@example.com"}}
+    CREDS = {"keys": [{"key": "TOKEN", "header": "authorization", "style": "bearer"}], "secretRef": None}
+
+    def setUp(self):
+        self.mod = load_controller()
+        self.log = Logger()
+
+    def _secret(self, labels, value="tok", rv="7"):
+        meta = types.SimpleNamespace(labels=labels, resource_version=rv)
+        core = types.SimpleNamespace(reads=[])
+
+        def read(name, namespace):
+            core.reads.append((name, namespace))
+            return types.SimpleNamespace(metadata=meta, data={"TOKEN": _b64(value)})
+        core.read_namespaced_secret = read
+        self.mod.kubernetes.client.CoreV1Api = lambda: core
+        return core
+
+    def _labels(self, **over):
+        return {"app.kubernetes.io/managed-by": "agent-backend", "intel-stack.io/owner": "alice",
+                "intel-stack.io/connection": "github_remote", **over}
+
+    def test_the_user_s_connection_for_the_tool_is_used_with_its_version(self):
+        core = self._secret(self._labels())
+        self.assertEqual(self.mod._tool_secret(self.SPEC, "github_remote", self.CREDS, self.log), ({"TOKEN": "tok"}, "7"))
+        self.assertEqual(core.reads, [("alice-github-remote", "user-alice")])
+
+    def test_a_secret_that_only_has_the_right_name_is_refused(self):
+        for labels in ({}, self._labels(**{"intel-stack.io/owner": "bob"}), self._labels(**{"intel-stack.io/connection": "github-remote"}),
+                       self._labels(**{"app.kubernetes.io/managed-by": "someone"})):
+            self._secret(labels)
+            self.assertIsNone(self.mod._tool_secret(self.SPEC, "github_remote", self.CREDS, self.log), labels)
+
+    def test_an_own_tool_reads_its_secretref_and_checks_it_is_the_owner_s(self):
+        creds = {**self.CREDS, "secretRef": {"namespace": "user-alice", "name": "alice-jira"}}
+        self._secret(self._labels(**{"intel-stack.io/connection": "jira"}))
+        self.assertEqual(self.mod._tool_secret(self.SPEC, "alice-jira", creds, self.log, owner="alice")[0], {"TOKEN": "tok"})
+        self._secret(self._labels(**{"intel-stack.io/connection": "other"}))
+        self.assertIsNone(self.mod._tool_secret(self.SPEC, "alice-jira", creds, self.log, owner="alice"))
+
+    def test_a_value_that_would_break_the_header_is_refused_and_never_logged(self):
+        for bad in ("tok\r\nX-Evil: 1", "\x00"):
+            self._secret(self._labels(), value=bad)
+            self.assertIsNone(self.mod._tool_secret(self.SPEC, "github_remote", self.CREDS, self.log))
+        self.assertFalse(any("X-Evil" in m for m in self.log.infos + self.log.warnings + self.log.errors))

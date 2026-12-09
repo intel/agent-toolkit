@@ -46,6 +46,12 @@ spec:
               x-kubernetes-validations:
                 - rule: "has(self.credentials) || self.url.matches(r'^https?://[^/]*\\.svc(\\.cluster\\.local)?([:/]|$)')"
                   message: an off-cluster url needs credentials
+                - rule: >-
+                    !has(self.credentials) || self.credentials.keys.all(k, !has(k.header) ||
+                    !(k.header.lowerAscii() in ['host', 'content-length', 'content-type', 'transfer-encoding',
+                    'connection', 'keep-alive', 'upgrade', 'te', 'trailer', 'expect', 'cookie'] ||
+                    k.header.lowerAscii().startsWith('proxy-')))
+                  message: a key cannot go in a header that frames or routes the request (Host, Content-*, Cookie, Proxy-*, ...)
                 - rule: "!has(self.credentials) || !self.requiresIdentity"
                   message: a remote server (credentials) cannot also receive the agent's identity token
                 - rule: >-
@@ -53,6 +59,7 @@ spec:
                     && self.credentials.secretRef.namespace == 'user-' + self.owner
                     && self.credentials.secretRef.name == self.skill && self.skill.startsWith(self.owner + '-')
                     && !self.url.matches(r'^https?://[^/:]*\.(svc|local|internal|localhost)([:/]|$)')
+                    && !self.url.matches(r'[$\{\}<>`|^\\]') && !self.url.contains('"') && !self.url.contains("'")
                     && !self.requiresIdentity && !self.alwaysOn && !has(self.aliasSkills) && !has(self.allowedRoles))
                   message: >-
                     a user's own Tool is a remote server (not in-cluster) named <owner>-<name>, its keys in Secret
