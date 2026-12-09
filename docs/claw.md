@@ -173,8 +173,9 @@ A remote server needs keys, such as a token, that the agent must never hold. On 
 
 - **Their own server.** Name (`jira`), `https://` URL, transport, and the keys it expects:
   each key's name (`JIRA_TOKEN`), the header it goes in (default `Authorization`), whether it is
-  sent as `Bearer <value>` or as is, and its value. Saving makes a Tool `<username>-<name>` with
-  `owner: <username>`. It appears as a checkbox under **MCP server tools**, by the name the user gave it, for that user only;
+  sent as `Bearer <value>` or as is, and its value. Saving makes a Tool `u-<username>-<name>` with
+  `owner: <username>` (`u-` is reserved for users' Tools: an administrator's skill or alias never
+  starts with it). The URL is not secret, since the agent can read it: keys go under Keys. It appears as a checkbox under **MCP server tools**, by the name the user gave it, for that user only;
   deleting the connection deletes the Tool and takes it off their agents.
 - **Their keys for a platform tool.** An administrator registers the server once, naming the
   keys; each user saves their values:
@@ -208,8 +209,17 @@ How it works:
   (`intel-stack.io/connections-revision`); the operator re-applies them and each restarts once.
   A tool without its keys is left out, and the operator logs it.
 - **Limits.** A user's own Tool must be HTTPS to a public host name (no IP, no in-cluster
-  address), and the CRD keeps it to its owner's Secret and without identity, always-on, alias or
-  role settings. The operator wires it only into its owner's agents.
+  address, no `${...}` in the URL), and the CRD keeps it to its owner's Secret and without
+  identity, always-on, alias or role settings. The operator wires it only into its owner's
+  agents. A key cannot go in a header that frames or routes the request (`Host`, `Content-*`,
+  `Cookie`, `Proxy-*`, ...). A user has at most 20 connections.
+- **Public addresses only.** Every endpoint a user names, a server here or a
+  `webFetchAllowlist` domain, is pinned to public address ranges (`allowed_ips`). OpenShell
+  checks each connection's resolved addresses, so a public name for a private address
+  (`10.0.0.5.nip.io`, or a DNS answer that changes later) never reaches in-cluster IPs.
+- **Shared agents.** Whoever an agent is shared with can chat with it, and so can make it use
+  its owner's connections. They never see the values, but the agent acts with them, on any
+  path of that server's host.
 - **Web allowlist.** A `webFetchAllowlist` entry covering a server's host (`githubcopilot.com`)
   is skipped: OpenShell refuses a credential for a host that an uninspected rule also reaches.
 

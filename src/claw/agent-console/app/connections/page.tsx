@@ -183,6 +183,9 @@ function NewServer({ taken, onChanged }: { taken: string[]; onChanged: (m: strin
   function problem(): string {
     if (!NAME_RE.test(name)) return "Name: lowercase letters, digits and '-', up to 23 (e.g. jira).";
     if (taken.includes(name)) return `'${name}' is already a tool's or connection's name.`;
+    if (/[?&](api[_-]?key|key|token|secret|password|auth|access[_-]?token)=/i.test(url)) {
+      return "The URL looks like it holds a key: the agent can read the URL. Put the key under Keys instead.";
+    }
     if (!/^https:\/\/[^/\s]+\.[a-z]{2,63}(:\d+)?(\/\S*)?$/i.test(url.trim()) || /^https:\/\/[^/:]*\.(svc|local|internal|localhost)([:/]|$)/i.test(url.trim()) || /[${}"'<>`|^\\]/.test(url)) return "URL: an https:// address on a public host name.";
     for (const r of rows) {
       if (!KEY_RE.test(r.key)) return `Key '${r.key}': upper-case letters, digits and '_', e.g. JIRA_TOKEN.`;
@@ -217,12 +220,15 @@ function NewServer({ taken, onChanged }: { taken: string[]; onChanged: (m: strin
       <div className="flex flex-wrap gap-3">
         <div>
           <div className="mb-1.5 flex items-center"><Label className="mb-0">Name</Label>
-            <InfoTip>Short, e.g. jira. Agents see the tool as &lt;you&gt;-&lt;name&gt;.</InfoTip></div>
+            <InfoTip>Short, e.g. jira. Agents see it as u-&lt;you&gt;-&lt;name&gt;.</InfoTip></div>
           <Input value={name} onChange={(e) => setName(e.target.value.toLowerCase())} placeholder="jira" className="w-44" />
         </div>
         <div className="min-w-[280px] flex-1">
           <div className="mb-1.5 flex items-center"><Label className="mb-0">MCP server URL</Label>
-            <InfoTip>The server&apos;s https:// address on the internet, e.g. https://mcp.example.com/mcp.</InfoTip></div>
+            <InfoTip>
+              The server&apos;s https:// address on the internet, e.g. https://mcp.example.com/mcp. The URL is
+              not secret: the agent can read it. Put tokens under Keys, never in the URL.
+            </InfoTip></div>
           <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://mcp.example.com/mcp" />
         </div>
         <div>

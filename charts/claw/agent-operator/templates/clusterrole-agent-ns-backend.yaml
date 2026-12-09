@@ -9,8 +9,9 @@ metadata:
   labels:
     app.kubernetes.io/name: agent-operator
 rules:
-  # Prunes the credential Secrets it replaced. In a user's namespace: lists their connections
-  # (only names and key names are shown), replaces values in one, and removes one.
+  # Prunes the credential Secrets it replaced. In a user's namespace: lists their connections (the
+  # API shows only names and key names, though list returns the data), replaces values in one, and
+  # removes one. The agent-backend-secrets admission policy limits changes to the backend's own.
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "list", "patch", "delete"]

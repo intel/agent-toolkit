@@ -584,7 +584,9 @@ export interface ConnectionRow {
 
 /** The Secret behind connection `name`; a skill's '_' is not allowed in a Secret name. */
 export const connectionSecretName = (username: string, name: string) => `${username}-${name.replace(/_/g, "-")}`;
-const ownToolName = (username: string, name: string) => `${username}-${name}`;
+// u-<username>-<name>: administrators' skills and aliases never start with u- (CRD), so users can
+// neither squat an administrator's name nor be squatted.
+export const ownToolName = (username: string, name: string) => `u-${username}-${name}`;
 
 export function validateConnectionName(name: unknown, own: boolean): string {
   if (typeof name !== "string" || !(own ? OWN_NAME_RE : TOOL_SKILL_RE).test(name)) {
@@ -661,10 +663,23 @@ async function stampAgents(ns: string, skill: string): Promise<number> {
 
 const notFound = (name: string): never => { throw Object.assign(new Error(`no connection '${name}'`), { status: 404 }); };
 
+// The first release kept a token per tool as Secret connection-<skill> (label credential-for); nothing
+// reads those any more, so a real token must not linger in them.
+const LEGACY_CONNECTION_LABEL = "intel-stack.io/credential-for";
+async function pruneLegacyConnections(ns: string): Promise<void> {
+  const old = (await coreApi().listNamespacedSecret({
+    namespace: ns, labelSelector: `app.kubernetes.io/managed-by=agent-backend,${LEGACY_CONNECTION_LABEL}`,
+  })).items;
+  for (const sec of old) {
+    await coreApi().deleteNamespacedSecret({ name: sec.metadata!.name!, namespace: ns }).catch(() => undefined);
+  }
+}
+
 export async function listConnections(username: string): Promise<ConnectionRow[]> {
   const ns = ownerNamespace(username);
   let items: k8s.V1Secret[] = [];
   try {
+    await pruneLegacyConnections(ns);
     items = (await coreApi().listNamespacedSecret({
       namespace: ns, labelSelector: `app.kubernetes.io/managed-by=agent-backend,${CONNECTION_LABEL}`,
     })).items;
@@ -709,7 +724,7 @@ export async function createConnection(username: string, name: string, rawValues
   let skill = name, keys: string[];
   if (server) {
     skill = ownToolName(username, name);
-    if (tools.some((t) => t?.spec?.skill === name || t?.spec?.skill === skill || t?.metadata?.name === skill)) {
+    if (tools.some((t) => [t?.spec?.skill, t?.metadata?.name, ...strings(t?.spec?.aliasSkills)].some((n) => n === name || n === skill))) {
       throw Object.assign(new Error(`'${name}' is already a tool's name; pick another`), { status: 409 });
     }
     keys = server.keys.map((k) => k.key);
@@ -744,6 +759,10 @@ export async function createConnection(username: string, name: string, rawValues
                 credentials: { keys: server.keys, secretRef: { namespace: ns, name: secret } } },
       } });
     } catch (e) {
+      // A create that timed out may still have made the Tool: never leave it without its Secret.
+      if (apiError(e).code !== 409) {
+        await customObjects().deleteClusterCustomObject({ group: GROUP, version: VERSION, plural: "tools", name: skill }).catch(() => undefined);
+      }
       await coreApi().deleteNamespacedSecret({ name: secret, namespace: ns }).catch(() => undefined);
       throw e;
     }
@@ -752,7 +771,8 @@ export async function createConnection(username: string, name: string, rawValues
 }
 
 /** Replace some or all values; agents with the tool re-read them. */
-export async function updateConnection(username: string, name: string, rawValues: unknown) {
+export async function updateConnection(username: string, name: string, rawValues: unknown,
+                                       allowed: (skill: string) => boolean) {
   const ns = ownerNamespace(username);
   const secret = connectionSecretName(username, name);
   const sec = await coreApi().readNamespacedSecret({ name: secret, namespace: ns }).catch((e) => {
@@ -763,6 +783,7 @@ export async function updateConnection(username: string, name: string, rawValues
   const skill = sec.metadata?.annotations?.[CONNECTION_TOOL_ANNOTATION] ?? name;
   const tools = await rawTools();
   const t = tools.find((x) => x?.spec?.skill === skill && (!x?.spec?.owner || x.spec.owner === username));
+  if (t && !t.spec?.owner && !allowed(skill)) throw Object.assign(new Error(`forbidden: you may not use tool '${skill}'`), { status: 403 });
   const keys: string[] = (t?.spec?.credentials?.keys ?? []).map((k: any) => String(k.key));
   const values = validateConnectionValues(rawValues, keys.length ? keys : Object.keys(sec.data ?? {}), true);
   await coreApi().patchNamespacedSecret({

@@ -205,7 +205,9 @@ app.patch("/api/connections/:name", requireRole(ROLE_EDITOR), requireScope(SCOPE
   const ctx = requireCtx(req);
   req.decision = { decidedBy: "role" };
   const name = validateConnectionName(req.params.name, false);
-  res.json({ ok: true, ...(await updateConnection(validateUsername(ctx.username), name, req.body?.values)) });
+  const tools = filterToolsForCaller(ctx, await entitledTools("connection.update"));
+  const allowed = (skill: string) => tools.some((t) => t.skill === skill);
+  res.json({ ok: true, ...(await updateConnection(validateUsername(ctx.username), name, req.body?.values, allowed)) });
 }));
 
 app.delete("/api/connections/:name", requireRole(ROLE_EDITOR), requireScope(SCOPE_WRITE), audited("connection.delete", "connection", (req) => String(req.params.name), async (req, res) => {

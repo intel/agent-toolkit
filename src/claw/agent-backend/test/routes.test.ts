@@ -26,7 +26,7 @@ const MATRIX: Record<string, [string, string, RegExp, boolean]> = {
   // A connection is the caller's own: their username keys its namespace, Secret and Tool.
   "GET /api/connections": ["ROLE_VIEWER", "SCOPE_READ", /listConnections\(validateUsername\(ctx\.username\)\)/, false],
   "POST /api/connections": ["ROLE_EDITOR", "SCOPE_WRITE", /filterToolsForCaller[\s\S]*createConnection\(validateUsername\(ctx\.username\)/, true],
-  "PATCH /api/connections/:name": ["ROLE_EDITOR", "SCOPE_WRITE", /updateConnection\(validateUsername\(ctx\.username\)/, true],
+  "PATCH /api/connections/:name": ["ROLE_EDITOR", "SCOPE_WRITE", /filterToolsForCaller[\s\S]*updateConnection\(validateUsername\(ctx\.username\)/, true],
   "DELETE /api/connections/:name": ["ROLE_EDITOR", "SCOPE_WRITE", /deleteConnection\(validateUsername\(ctx\.username\)/, true],
 };
 

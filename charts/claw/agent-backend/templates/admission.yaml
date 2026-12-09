@@ -5,6 +5,8 @@
 # operator created and labelled; the name prefix alone also matches the platform's own
 # agent-operator-system and agent-sandbox-system. The one other place is a user's own namespace
 # (user-<username>, made by the backend), for their connections: Secret <username>-<name>.
+# Changing or deleting a Secret is allowed only for one the backend made, and a change keeps its
+# owner and connection labels (the operator trusts them).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -14,12 +16,13 @@ spec:
   failurePolicy: Fail
   matchConstraints:
     resourceRules:
-      - {apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE"], resources: ["secrets"]}
+      - {apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE", "UPDATE", "DELETE"], resources: ["secrets"]}
   matchConditions:
     - name: agent-backend
       expression: request.userInfo.username == "system:serviceaccount:{{ .Release.Namespace }}:agent-backend"
   validations:
     - expression: >-
+        request.operation != "CREATE" ||
         (request.namespace.startsWith("agent-") &&
         has(namespaceObject.metadata.labels) &&
         namespaceObject.metadata.labels.exists(k, k == "app.kubernetes.io/managed-by") &&
@@ -39,6 +42,19 @@ spec:
       message: >-
         agent-backend may create only its own Opaque Secrets in agent namespaces, and a user's
         connection Secrets (<username>-<name>) in their own namespace
+    - expression: >-
+        request.operation == "CREATE" ||
+        (has(oldObject.metadata.labels) && oldObject.metadata.labels.exists(k, k == "app.kubernetes.io/managed-by") &&
+        oldObject.metadata.labels["app.kubernetes.io/managed-by"] == "agent-backend" &&
+        (request.operation == "DELETE" ||
+        has(object.metadata.labels) && object.metadata.labels.exists(k, k == "app.kubernetes.io/managed-by") &&
+        object.metadata.labels["app.kubernetes.io/managed-by"] == "agent-backend" && object.type == oldObject.type &&
+        ["intel-stack.io/owner", "intel-stack.io/connection", "intel-stack.io/agent"].all(l,
+          (l in oldObject.metadata.labels) == (l in object.metadata.labels) &&
+          (!(l in oldObject.metadata.labels) || oldObject.metadata.labels[l] == object.metadata.labels[l]))))
+      message: >-
+        agent-backend may change or delete only Secrets it made, keeping their type and their owner,
+        connection and agent labels
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

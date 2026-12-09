@@ -1012,7 +1012,7 @@ REMOTE = {"github-remote": {"url": "https://api.githubcopilot.com/mcp/", "transp
                                                       "style": "bearer"}], "secretRef": None}}}
 PAT = "ghp_" + "x" * 36
 VALUES = {"github-remote": {"GITHUB_TOKEN": PAT}}
-OWN = {"vkumar4-jira": {"url": "https://jira.example.com/mcp", "transport": "streamable-http",
+OWN = {"u-vkumar4-jira": {"url": "https://jira.example.com/mcp", "transport": "streamable-http",
                          "requiresIdentity": False, "alwaysOn": False, "aliases": [], "owner": "vkumar4",
                          "credentials": {"keys": [{"key": "JIRA_TOKEN", "header": "authorization", "style": "bearer"},
                                                   {"key": "JIRA_TENANT", "header": "x-tenant", "style": "header"}],
@@ -1037,41 +1037,36 @@ class RemoteToolTest(unittest.TestCase):
         servers, _ = a._mcp_wiring(_remote_ctx())
         self.assertNotIn("github-remote", servers)
 
-    @mock.patch.object(oa, "resolves_publicly", lambda host: True)
     def test_a_connection_s_tool_gets_each_key_in_its_header(self):
-        a, *_ = _adapter(tools=OWN, secrets={"vkumar4-jira": {"JIRA_TOKEN": "t0k", "JIRA_TENANT": "acme"}})
-        ctx = _ctx(skills=("vkumar4-jira",))
+        a, *_ = _adapter(tools=OWN, secrets={"u-vkumar4-jira": {"JIRA_TOKEN": "t0k", "JIRA_TENANT": "acme"}})
+        ctx = _ctx(skills=("u-vkumar4-jira",))
         servers, _ = a._mcp_wiring(ctx)
-        self.assertEqual(servers["vkumar4-jira"]["headers"], {
-            "authorization": "Bearer ${MCP_VKUMAR4_JIRA_JIRA_TOKEN}", "x-tenant": "${MCP_VKUMAR4_JIRA_JIRA_TENANT}"})
+        self.assertEqual(servers["u-vkumar4-jira"]["headers"], {
+            "authorization": "Bearer ${MCP_U_VKUMAR4_JIRA_JIRA_TOKEN}", "x-tenant": "${MCP_U_VKUMAR4_JIRA_JIRA_TENANT}"})
         profile = a._tool_profile(ctx, a._remote_tools(ctx)[0])
         self.assertEqual([(c.header_name, c.auth_style) for c in profile.credentials],
                          [("authorization", "bearer"), ("x-tenant", "header")])
 
-    @mock.patch.object(oa, "resolves_publicly", lambda host: True)
     def test_a_connection_s_tool_is_never_another_user_s(self):
-        a, *_ = _adapter(tools=OWN, secrets={"vkumar4-jira": {"JIRA_TOKEN": "t", "JIRA_TENANT": "a"}})
-        ctx = _ctx(username="other", skills=("vkumar4-jira",))
+        a, *_ = _adapter(tools=OWN, secrets={"u-vkumar4-jira": {"JIRA_TOKEN": "t", "JIRA_TENANT": "a"}})
+        ctx = _ctx(username="other", skills=("u-vkumar4-jira",))
         self.assertEqual(a._remote_tools(ctx), [])
-        self.assertNotIn("vkumar4-jira", a._mcp_wiring(ctx)[0])
+        self.assertNotIn("u-vkumar4-jira", a._mcp_wiring(ctx)[0])
 
-    def test_a_connection_s_tool_whose_host_resolves_privately_is_left_out(self):
-        a, *_ = _adapter(tools=OWN, secrets={"vkumar4-jira": {"JIRA_TOKEN": "t", "JIRA_TENANT": "a"}})
-        ctx = _ctx(skills=("vkumar4-jira",))
-        with mock.patch.object(oa, "resolves_publicly", lambda host: False):
-            self.assertEqual(a._remote_tools(ctx), [])
-        self.assertTrue(any("public" in w for w in ctx.logger.warnings))
-
-    def test_only_public_addresses_count_as_public(self):
-        def resolving(*addrs):
-            return lambda *a, **k: [(2, 1, 6, "", (x, 443)) for x in addrs]
-        for addrs, want in ((("140.82.112.21",), True), (("10.233.0.1",), False), (("140.82.112.21", "127.0.0.1"), False),
-                            (("169.254.169.254",), False), (("100.64.0.1",), False), (("198.18.0.7",), False),
-                            (("::1",), False), (("fd00::1",), False), ((), False)):
-            with mock.patch.object(oa.socket, "getaddrinfo", resolving(*addrs)):
-                self.assertEqual(oa.resolves_publicly("x.example.com"), want, addrs)
-        with mock.patch.object(oa.socket, "getaddrinfo", side_effect=OSError("NXDOMAIN")):
-            self.assertFalse(oa.resolves_publicly("nope.example.com"))
+    def test_user_named_endpoints_only_reach_public_addresses(self):
+        a, *_ = _adapter(tools=REMOTE, secrets=VALUES)
+        ctx = _remote_ctx(allowlist=("example.com",))
+        for e in _rules(a, ctx)["network_policies"]["web_fetch"]["endpoints"]:
+            self.assertEqual(e["allowed_ips"], oa.PUBLIC_IP_RANGES)
+        profile = a._tool_profile(ctx, a._remote_tools(ctx)[0])
+        self.assertEqual(list(profile.endpoints[0].allowed_ips), oa.PUBLIC_IP_RANGES)
+        import ipaddress
+        nets = [ipaddress.ip_network(n) for n in oa.PUBLIC_IP_RANGES]
+        for addr, public in (("140.82.112.21", True), ("10.233.0.1", False), ("172.16.5.5", False), ("192.168.1.1", False),
+                             ("100.64.0.1", False), ("169.254.169.254", False), ("127.0.0.1", False), ("198.18.0.7", False),
+                             ("2606:50c0:8000::153", True), ("fd00::1", False), ("::1", False), ("2002:a00::1", False)):
+            ip = ipaddress.ip_address(addr)
+            self.assertEqual(any(ip.version == n.version and ip in n for n in nets), public, addr)
 
     def test_two_tools_whose_placeholders_would_collide_never_share_one(self):
         two = {"a-b": {**REMOTE["github-remote"], "credentials": {"keys": [{"key": "C", "header": "authorization", "style": "bearer"}], "secretRef": None}},

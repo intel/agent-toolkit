@@ -745,14 +745,19 @@ _tools_lock = threading.Lock()
 _tools = None  # last resolved {skill: entry}
 
 
+# A user's own Tool is u-<username>-<name>; an administrator's skill or alias never starts so, so
+# users can neither squat an administrator's name nor be squatted.
+OWN_TOOL_PREFIX = "u-"
+
+
 def _own_tool_ok(spec, credentials):
     """A user's own Tool (a console connection) is a remote server of theirs only: named after
     them, its keys in their namespace, never an identity, always-on or alias tool."""
     owner = spec.get("owner") or ""
     ref = (credentials or {}).get("secretRef") or {}
-    return bool(_USERNAME_RE.match(owner) and credentials and spec.get("skill", "").startswith(owner + "-")
-                and _REMOTE_URL_RE.match(spec.get("url") or "")
-                and ref.get("namespace") == f"user-{owner}" and ref.get("name") == spec.get("skill")
+    return bool(_USERNAME_RE.match(owner) and credentials and _REMOTE_URL_RE.match(spec.get("url") or "")
+                and ref.get("namespace") == f"user-{owner}" and str(ref.get("name", "")).startswith(owner + "-")
+                and spec.get("skill") == OWN_TOOL_PREFIX + str(ref.get("name", ""))
                 and not spec.get("requiresIdentity") and not spec.get("alwaysOn")
                 and not spec.get("aliasSkills") and not spec.get("allowedRoles"))
 
@@ -771,7 +776,9 @@ def _resolve_tools(items):
         # identity proxy only fronts in-cluster ones.
         if not skill or not (_SERVICE_URL_RE.match(url) or (credentials and _REMOTE_URL_RE.match(url))) \
                 or (credentials and spec.get("requiresIdentity")) or spec.get("credentials") and not credentials \
-                or spec.get("owner") and not _own_tool_ok(spec, credentials):
+                or spec.get("owner") and not _own_tool_ok(spec, credentials) \
+                or not spec.get("owner") and any(str(x).startswith(OWN_TOOL_PREFIX)
+                                                 for x in [skill, *(spec.get("aliasSkills") or [])]):
             phases[name] = "Rejected"
         elif skill in table:
             phases[name] = "Conflicting"

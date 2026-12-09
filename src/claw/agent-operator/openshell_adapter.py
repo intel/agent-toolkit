@@ -18,7 +18,6 @@ import json
 import os
 import pathlib
 import re
-import socket
 import time
 import urllib.error
 import urllib.parse
@@ -198,6 +197,28 @@ def _status(error):
         return ""
 
 
+def _public_ranges():
+    """Every address range except private, shared, loopback, link-local, benchmark (OpenShell's
+    synthetic DNS answers), multicast and reserved ones, and the IPv6 ranges that embed an IPv4."""
+    def without(universe, excluded):
+        nets = [ipaddress.ip_network(universe)]
+        for e in map(ipaddress.ip_network, excluded):
+            nets = [x for n in nets for x in (n.address_exclude(e) if e.subnet_of(n) else
+                                              () if n.subnet_of(e) else (n,))]
+        return sorted(nets)
+    v4 = without("0.0.0.0/0", ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+                               "172.16.0.0/12", "192.0.0.0/24", "192.168.0.0/16", "198.18.0.0/15",
+                               "224.0.0.0/4", "240.0.0.0/4"])
+    v6 = without("2000::/3", ["2001::/32", "2002::/16"])
+    return [str(n) for n in v4 + v6]
+
+
+# Pinned on every endpoint a user names (web allowlist, remote MCP servers): OpenShell checks each
+# connection's resolved addresses against it, so a public name for a private address (10.0.0.5.nip.io,
+# or a DNS answer that changes later) never reaches in-cluster IPs.
+PUBLIC_IP_RANGES = _public_ranges()
+
+
 def _endpoint(host, port, protocol=""):
     ep = {"host": host, "port": int(port)}
     if protocol:
@@ -261,18 +282,6 @@ def normalize_credentials(credentials):
         return None
     ref = credentials.get("secretRef")
     return {"keys": keys, "secretRef": ref if isinstance(ref, dict) and ref.get("name") else None}
-
-
-def resolves_publicly(host):
-    """True if every address `host` resolves to is a public one. A user's own server must not be a
-    public name for a private address (e.g. 10.0.0.5.nip.io): the sandbox would reach in-cluster
-    services through it. A name that does not resolve is not public either."""
-    try:
-        infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
-    except (OSError, UnicodeError):
-        return False
-    addrs = {i[4][0] for i in infos}
-    return bool(addrs) and all(ipaddress.ip_address(a.split("%")[0]).is_global for a in addrs)
 
 
 def requested_tools(skills, username, registry):
@@ -445,7 +454,7 @@ class OpenShellAdapter:
             "credentials": [{"name": k["key"].lower(), "env_vars": [_key_env(tool["name"], k["key"])],
                              "required": True, "auth_style": k["style"], "header_name": k["header"]}
                             for k in tool["credentials"]["keys"]],
-            "endpoints": [_endpoint(url.hostname, url.port or 443, "rest")],
+            "endpoints": [{**_endpoint(url.hostname, url.port or 443, "rest"), "allowed_ips": PUBLIC_IP_RANGES}],
             "binaries": [{"path": b} for b in self.harness(ctx).binaries],
         }, pb.ProviderProfile())
 
@@ -868,10 +877,6 @@ class OpenShellAdapter:
             if names & envs:  # e.g. tools a-b and a_b: one placeholder must never mean two values
                 ctx.logger.warning(f"agent '{ctx.name}': tool '{skill}' has a key name another tool has; it is left out")
                 continue
-            if entry.get("owner") and not resolves_publicly(urllib.parse.urlsplit(entry["url"]).hostname or ""):
-                ctx.logger.warning(f"agent '{ctx.name}': tool '{skill}': its host does not resolve to public "
-                                   "addresses only; it is left out")
-                continue
             got = self.core.tool_secret(ctx.spec, skill, entry["credentials"], ctx.logger, owner=entry.get("owner"))
             if got:
                 values, version = got
@@ -1003,7 +1008,8 @@ class OpenShellAdapter:
         web = _web_hosts(allowlist, ctx.logger)
         if web:
             rules["web_fetch"] = {"name": "web-fetch-allowlist", "binaries": node,
-                                  "endpoints": [{"host": h, "ports": [80, 443]} for h in web]}
+                                  "endpoints": [{"host": h, "ports": [80, 443], "allowed_ips": PUBLIC_IP_RANGES}
+                                                for h in web]}
         if self.os_cfg["pypi"]:
             rules["pypi"] = {"name": "pypi", "binaries": [{"path": PYTHON}],
                              "endpoints": [_endpoint(h, 443) for h in PYPI_HOSTS]}

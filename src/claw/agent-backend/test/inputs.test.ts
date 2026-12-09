@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { sanitizeWorkspace, normalizeWebFetchAllowlist } from "../lib/workspace.js";
-import { validateAgentNaming, agentNamespace, validateRuntime, HARNESSES, harnessOf, validateUsername, validateConnectionName, validateConnectionValues, validateServer, connectionSecretName } from "../lib/k8s.js";
+import { validateAgentNaming, agentNamespace, validateRuntime, HARNESSES, harnessOf, validateUsername, validateConnectionName, validateConnectionValues, validateServer, connectionSecretName, ownToolName } from "../lib/k8s.js";
 import { ownerNamespace } from "../lib/identity.js";
 import { parseIfMatch } from "../lib/http.js";
 import { crossSiteRefusal } from "../lib/security/context.js";
@@ -112,6 +112,7 @@ test("a connection's name: short for an own server, a skill for a registered too
   }
   assert.equal(connectionSecretName("vkumar4", "jira"), "vkumar4-jira");
   assert.equal(connectionSecretName("vkumar4", "github_remote"), "vkumar4-github-remote");
+  assert.equal(ownToolName("vkumar4", "jira"), "u-vkumar4-jira"); // u- is reserved for users (CRD)
 });
 
 test("connections need the caller's username, which keys their namespace", () => {

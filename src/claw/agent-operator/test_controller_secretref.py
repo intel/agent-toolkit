@@ -118,9 +118,9 @@ class ConnectionSecretTest(unittest.TestCase):
     def test_an_own_tool_reads_its_secretref_and_checks_it_is_the_owner_s(self):
         creds = {**self.CREDS, "secretRef": {"namespace": "user-alice", "name": "alice-jira"}}
         self._secret(self._labels(**{"intel-stack.io/connection": "jira"}))
-        self.assertEqual(self.mod._tool_secret(self.SPEC, "alice-jira", creds, self.log, owner="alice")[0], {"TOKEN": "tok"})
+        self.assertEqual(self.mod._tool_secret(self.SPEC, "u-alice-jira", creds, self.log, owner="alice")[0], {"TOKEN": "tok"})
         self._secret(self._labels(**{"intel-stack.io/connection": "other"}))
-        self.assertIsNone(self.mod._tool_secret(self.SPEC, "alice-jira", creds, self.log, owner="alice"))
+        self.assertIsNone(self.mod._tool_secret(self.SPEC, "u-alice-jira", creds, self.log, owner="alice"))
 
     def test_a_value_that_would_break_the_header_is_refused_and_never_logged(self):
         for bad in ("tok\r\nX-Evil: 1", "\x00"):
