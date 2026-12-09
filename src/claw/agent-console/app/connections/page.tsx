@@ -136,7 +136,6 @@ function OwnServer({ c, onChanged }: { c: Connection; onChanged: (m: string) => 
         <Plug size={14} className="text-muted-foreground" />
         <span className="text-sm font-medium">{c.name}</span>
         <span className="text-xs text-muted-foreground">{s.url} · {s.transport}</span>
-        <span className="text-xs text-muted-foreground">· tool <span className="font-mono">{c.tool}</span></span>
         <div className="ml-auto flex gap-2">
           <Button size="sm" variant="outline" disabled={busy} onClick={() => setEditing(!editing)}>
             {editing ? "Cancel" : "Replace values"}
@@ -196,12 +195,12 @@ function NewServer({ taken, onChanged }: { taken: string[]; onChanged: (m: strin
     if (p) { setErr(p); return; }
     setBusy(true); setErr("");
     try {
-      const d = await call("POST", "/api/connections", {
+      await call("POST", "/api/connections", {
         name, server: { url: url.trim(), transport, keys: rows.map(({ key, header, style }) => ({ key, header, style })) },
         values: Object.fromEntries(rows.map((r) => [r.key, r.value])),
       });
       setName(""); setUrl(""); setRows([firstKey()]);
-      onChanged(`${name}: added; select tool ${d?.tool ?? name} on an agent to use it`);
+      onChanged(`${name}: added; tick it under MCP server tools on an agent to use it`);
     } catch (e: any) {
       setErr(String(e?.message ?? e));
     } finally {
@@ -316,19 +315,18 @@ export default function ConnectionsPage() {
         </CardContent>
       </Card>
 
-      {(toolsLoading || needKeys.length > 0) && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Your keys for platform tools<InfoTip>Tools the platform offers that each user signs in to with their own key.</InfoTip></CardTitle>
-          </CardHeader>
-          <CardContent className="pt-0">
-            {toolsLoading ? <p className="py-4 text-sm text-muted-foreground">Loading…</p>
-              : needKeys.map((t) => (
-                <ToolKeys key={t.skill} t={t} c={connections.find((c) => !c.server && c.tool === t.skill)} onChanged={changed} />
-              ))}
-          </CardContent>
-        </Card>
-      )}
+      <Card>
+        <CardHeader>
+          <CardTitle>Your keys for platform tools<InfoTip>Tools the platform offers that each user signs in to with their own key.</InfoTip></CardTitle>
+        </CardHeader>
+        <CardContent className="pt-0">
+          {toolsLoading ? <p className="py-4 text-sm text-muted-foreground">Loading…</p>
+            : needKeys.length === 0 ? <p className="py-2 text-sm text-muted-foreground">None right now.</p>
+            : needKeys.map((t) => (
+              <ToolKeys key={t.skill} t={t} c={connections.find((c) => !c.server && c.tool === t.skill)} onChanged={changed} />
+            ))}
+        </CardContent>
+      </Card>
     </div>
   );
 }

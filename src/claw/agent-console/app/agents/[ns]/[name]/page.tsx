@@ -13,7 +13,7 @@ import WebFetchAllowlist, {
 } from "@/components/WebFetchAllowlist";
 import InfoTip from "@/components/InfoTip";
 import ConnectionNote from "@/components/ConnectionNote";
-import { useRegisteredTools } from "@/lib/useRegisteredTools";
+import { useRegisteredTools, toolLabel } from "@/lib/useRegisteredTools";
 import { useMe } from "@/lib/useMe";
 import { useAdminRole, askReason, breakGlassHeaders } from "@/lib/breakGlass";
 import { Button, ButtonLink } from "@/components/ui/button";
@@ -585,9 +585,9 @@ function SkillsEditor({
                   title={t.description}
                 >
                   <span>
-                    {t.skill}
+                    {toolLabel(t)}
                     {t.alwaysOn ? " (always on)" : ""}
-                    {t.owner ? " (your connection)" : t.credentials && !t.credentials.shared ? " (needs your keys)" : ""}
+                    {!t.owner && t.credentials && !t.credentials.shared ? " (needs your keys)" : ""}
                   </span>
                 </CheckboxRow>
               ))}

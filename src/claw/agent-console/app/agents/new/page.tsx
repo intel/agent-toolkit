@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { dirToWorkspace } from "@/lib/workspace";
-import { useRegisteredTools } from "@/lib/useRegisteredTools";
+import { useRegisteredTools, toolLabel } from "@/lib/useRegisteredTools";
 import { useMe } from "@/lib/useMe";
 import GatewayModelPicker, { type ModelChoice } from "@/components/GatewayModelPicker";
 import { cn } from "@/lib/utils";
@@ -217,9 +217,9 @@ export default function NewAgentPage() {
                     title={t.description}
                   >
                     <span>
-                      {t.skill}
+                      {toolLabel(t)}
                       {t.alwaysOn ? " (always on)" : ""}
-                      {t.owner ? " (your connection)" : t.credentials && !t.credentials.shared ? " (needs your keys)" : ""}
+                      {!t.owner && t.credentials && !t.credentials.shared ? " (needs your keys)" : ""}
                     </span>
                   </CheckboxRow>
                 ))}

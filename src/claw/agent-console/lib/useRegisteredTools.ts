@@ -17,6 +17,11 @@ export interface RegisteredTool {
   owner?: string;
 }
 
+/** The name a user sees: their own connection without its "<username>-" prefix. */
+export function toolLabel(t: RegisteredTool): string {
+  return t.owner && t.skill.startsWith(t.owner + "-") ? t.skill.slice(t.owner.length + 1) : t.skill;
+}
+
 interface State {
   tools: RegisteredTool[];
   loading: boolean;

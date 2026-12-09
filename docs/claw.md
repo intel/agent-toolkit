@@ -174,7 +174,7 @@ A remote server needs keys, such as a token, that the agent must never hold. On 
 - **Their own server.** Name (`jira`), `https://` URL, transport, and the keys it expects:
   each key's name (`JIRA_TOKEN`), the header it goes in (default `Authorization`), whether it is
   sent as `Bearer <value>` or as is, and its value. Saving makes a Tool `<username>-<name>` with
-  `owner: <username>`. It appears as a checkbox under **MCP server tools** for that user only;
+  `owner: <username>`. It appears as a checkbox under **MCP server tools**, by the name the user gave it, for that user only;
   deleting the connection deletes the Tool and takes it off their agents.
 - **Their keys for a platform tool.** An administrator registers the server once, naming the
   keys; each user saves their values:
