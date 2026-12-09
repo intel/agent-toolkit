@@ -56,6 +56,7 @@
     command: >-
       psql -U {{ _asp_t_pgv_secret.resources[0].data.POSTGRES_USER | b64decode }}
       -d postgres -c "DROP DATABASE IF EXISTS {{ agentsysperf_store_database }} WITH (FORCE)"
+  register: _asp_t_drop
   when:
     - _asp_t_pgv.resources | default([]) | length > 0
     - _asp_t_pgv_secret.resources | default([]) | length > 0
@@ -95,5 +96,8 @@
 - name: "asp_platform | teardown | Results"
   ansible.builtin.debug:
     msg: >-
-      {{ 'Dropped ' ~ agentsysperf_store_database
-         ~ (' and revoked the LiteLLM key alias ' ~ agentsysperf_llm_key_alias if _asp_has_litellm | bool else '') ~ '.' }}
+      {{ ('Dropped ' ~ agentsysperf_store_database ~ '.' if _asp_t_drop is not skipped
+          else agentsysperf_store_database ~ ' not dropped: pgvector is not running.') }}
+      {{ ('LiteLLM key alias ' ~ agentsysperf_llm_key_alias
+          ~ (': revoked.' if _asp_revoke is changed else ': not revoked. If it exists, delete it in LiteLLM.'))
+         if _asp_has_litellm | bool else '' }}

@@ -99,6 +99,14 @@
   changed_when: true
   when: _asp_ctx != _asp_repo
 
+- name: "asp_images | build | Clear the previous checkout on the build node"
+  ansible.builtin.file:
+    path: "{{ _asp_bk_dir }}/src"
+    state: absent
+  delegate_to: "{{ _asp_build_node }}"
+  become: true
+  when: _asp_ctx != _asp_repo
+
 - name: "asp_images | build | Context directory on the build node"
   ansible.builtin.file:
     path: "{{ _asp_bk_dir }}/src"
