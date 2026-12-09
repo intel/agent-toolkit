@@ -3,7 +3,8 @@
 # Narrows the backend's cluster-wide Secret create: only its own Opaque Secrets, only in agent
 # namespaces (never a service-account token, never elsewhere). An agent namespace is one the
 # operator created and labelled; the name prefix alone also matches the platform's own
-# agent-operator-system and agent-sandbox-system.
+# agent-operator-system and agent-sandbox-system. The one other place is a user's own namespace
+# (user-<username>, made by the backend), for their connections: Secret <username>-<name>.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -19,14 +20,25 @@ spec:
       expression: request.userInfo.username == "system:serviceaccount:{{ .Release.Namespace }}:agent-backend"
   validations:
     - expression: >-
-        request.namespace.startsWith("agent-") &&
+        (request.namespace.startsWith("agent-") &&
         has(namespaceObject.metadata.labels) &&
         namespaceObject.metadata.labels.exists(k, k == "app.kubernetes.io/managed-by") &&
-        namespaceObject.metadata.labels["app.kubernetes.io/managed-by"] == "agent-operator" &&
+        namespaceObject.metadata.labels["app.kubernetes.io/managed-by"] == "agent-operator"
+        ||
+        request.namespace.startsWith("user-") &&
+        has(namespaceObject.metadata.labels) &&
+        namespaceObject.metadata.labels.exists(k, k == "intel-stack.io/owner-namespace") &&
+        has(object.metadata.labels) &&
+        object.metadata.labels.exists(k, k == "intel-stack.io/connection") &&
+        object.metadata.labels.exists(k, k == "intel-stack.io/owner") &&
+        request.namespace == "user-" + object.metadata.labels["intel-stack.io/owner"] &&
+        object.metadata.name.startsWith(object.metadata.labels["intel-stack.io/owner"] + "-")) &&
         object.type == "Opaque" &&
         has(object.metadata.labels) && object.metadata.labels.exists(k, k == "app.kubernetes.io/managed-by") &&
         object.metadata.labels["app.kubernetes.io/managed-by"] == "agent-backend"
-      message: agent-backend may create only its own Opaque Secrets in agent namespaces
+      message: >-
+        agent-backend may create only its own Opaque Secrets in agent namespaces, and a user's
+        connection Secrets (<username>-<name>) in their own namespace
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -35,4 +47,37 @@ metadata:
   labels: {app.kubernetes.io/name: agent-backend}
 spec:
   policyName: agent-backend-secrets
+  validationActions: [Deny]
+---
+# The backend creates Tools only for users' connections: a Tool with spec.owner (the Tool CRD
+# then keeps it to its owner's Secret, with no identity, always-on, alias or role settings),
+# named after its skill, and never changes an administrator's Tool.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: agent-backend-tools
+  labels: {app.kubernetes.io/name: agent-backend}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: ["intel-stack.io"], apiVersions: ["*"], operations: ["CREATE", "DELETE"], resources: ["tools"]}
+  matchConditions:
+    - name: agent-backend
+      expression: request.userInfo.username == "system:serviceaccount:{{ .Release.Namespace }}:agent-backend"
+  validations:
+    - expression: >-
+        request.operation == "DELETE" ? (has(oldObject.spec.owner) && oldObject.spec.owner != "") :
+        (has(object.spec.owner) && object.spec.owner != "" && object.metadata.name == object.spec.skill &&
+         has(object.metadata.labels) && object.metadata.labels.exists(k, k == "app.kubernetes.io/managed-by") &&
+         object.metadata.labels["app.kubernetes.io/managed-by"] == "agent-backend")
+      message: agent-backend may create and delete only users' own Tools (spec.owner set, named after the skill)
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: agent-backend-tools
+  labels: {app.kubernetes.io/name: agent-backend}
+spec:
+  policyName: agent-backend-tools
   validationActions: [Deny]

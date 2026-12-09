@@ -437,7 +437,8 @@ class OpenShellAdapter:
         if all(list(getattr(have, f)) == list(getattr(want, f)) for f in fields):
             return
         self._rpc("UpdateProviderProfiles", pb.UpdateProviderProfilesRequest(
-            workspace_scope=self._scope(ctx), id=want.id, profile=want,
+            workspace_scope=self._scope(ctx), id=want.id,
+            profile=pb.ProviderProfileImportItem(profile=want, source="agent-operator"),
             expected_resource_version=have.resource_version))
         ctx.logger.info(f"Updated the provider profile of tool '{tool['name']}' in '{ctx.namespace}'")
 

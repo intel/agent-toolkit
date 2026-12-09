@@ -1082,6 +1082,15 @@ class RemoteToolTest(unittest.TestCase):
         self.assertEqual(dict(client._stub.tool_providers["mcp-github-remote"].credentials),
                          {"MCP_GITHUB_REMOTE_GITHUB_TOKEN": "ghp_" + "y" * 36})
 
+    def test_a_tool_s_changed_keys_update_its_existing_profile(self):
+        a, client, *_ = _adapter(tools=REMOTE, secrets=VALUES)
+        old = a._tool_profile(_remote_ctx(), {**REMOTE["github-remote"], "name": "github-remote"})
+        del old.credentials[:]  # e.g. made by an earlier release with other key names
+        client._stub.profiles["eat-mcp-github-remote"] = old
+        a._sync_tool_providers(_remote_ctx())
+        updates = [r for m, r in client._stub.calls if m == "UpdateProviderProfiles"]
+        self.assertEqual([u.profile.profile.id for u in updates], ["eat-mcp-github-remote"])
+
     def test_a_resumed_agent_picks_up_a_connection_saved_while_it_slept(self):
         a, client, *_ = _adapter(client=_Client(exists=True), tools=REMOTE, secrets=VALUES)
         client.phase = 7
