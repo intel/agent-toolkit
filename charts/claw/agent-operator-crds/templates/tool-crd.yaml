@@ -52,9 +52,10 @@ spec:
                     !has(self.owner) || (has(self.credentials) && has(self.credentials.secretRef)
                     && self.credentials.secretRef.namespace == 'user-' + self.owner
                     && self.credentials.secretRef.name == self.skill && self.skill.startsWith(self.owner + '-')
+                    && !self.url.matches(r'^https?://[^/:]*\.(svc|local|internal|localhost)([:/]|$)')
                     && !self.requiresIdentity && !self.alwaysOn && !has(self.aliasSkills) && !has(self.allowedRoles))
                   message: >-
-                    a user's own Tool is a remote server named <owner>-<name>, its keys in Secret
+                    a user's own Tool is a remote server (not in-cluster) named <owner>-<name>, its keys in Secret
                     <owner>-<name> of namespace user-<owner>, with no identity, always-on, alias or role settings
               properties:
                 skill:

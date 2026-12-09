@@ -39,7 +39,8 @@ _KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,62}$")
 _HEADER_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 # A remote MCP server: HTTPS to a public host name, never an IP or an in-cluster name.
 REMOTE_URL_RE = re.compile(
-    r"^https://(?=[^/:]*[a-z])([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(:[0-9]{1,5})?(/[^\s]*)?$")
+    r"^https://(?=[^/:]*[a-z])(?![^/:]*\.(svc|local|internal|localhost)(?=[:/]|$))"
+    r"([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(:[0-9]{1,5})?(/[^\s]*)?$")
 # OpenShell's auth styles: "bearer" sends "Bearer <value>", "header" the value as it is.
 CREDENTIAL_STYLES = ("bearer", "header")
 OPERATOR_LABELS = {"app.kubernetes.io/managed-by": "agent-operator"}

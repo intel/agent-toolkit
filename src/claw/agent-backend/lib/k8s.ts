@@ -561,8 +561,8 @@ const OWN_NAME_RE = /^[a-z0-9]([-a-z0-9]{0,21}[a-z0-9])?$/;  // <username>-<name
 const KEY_RE = /^[A-Z][A-Z0-9_]{0,62}$/;
 const HEADER_RE = /^[A-Za-z0-9-]{1,64}$/;
 const VALUE_RE = /^[\x20-\x7e]{1,8192}$/;  // one header value: no line breaks or controls
-// HTTPS to a public host name: never an IP, never an in-cluster name.
-const REMOTE_URL_RE = /^https:\/\/(?=[^/:]*[a-z])([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(:[0-9]{1,5})?(\/[^\s]*)?$/;
+// HTTPS to a public host name: never an IP, never an in-cluster or local name.
+const REMOTE_URL_RE = /^https:\/\/(?=[^/:]*[a-z])(?![^/:]*\.(svc|local|internal|localhost|cluster\.local)(?=[:/]|$))([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(:[0-9]{1,5})?(\/[^\s]*)?$/;
 const MAX_KEYS = 8;
 
 export interface ConnectionKey { key: string; header: string; style: "bearer" | "header" }

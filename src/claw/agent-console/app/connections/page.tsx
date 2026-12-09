@@ -182,7 +182,7 @@ function NewServer({ taken, onChanged }: { taken: string[]; onChanged: (m: strin
   function problem(): string {
     if (!NAME_RE.test(name)) return "Name: lowercase letters, digits and '-', up to 23 (e.g. jira).";
     if (taken.includes(name)) return `'${name}' is already a tool's or connection's name.`;
-    if (!/^https:\/\/[^/\s]+\.[a-z]{2,63}(:\d+)?(\/\S*)?$/i.test(url.trim())) return "URL: an https:// address on a public host name.";
+    if (!/^https:\/\/[^/\s]+\.[a-z]{2,63}(:\d+)?(\/\S*)?$/i.test(url.trim()) || /^https:\/\/[^/:]*\.(svc|local|internal|localhost)([:/]|$)/i.test(url.trim())) return "URL: an https:// address on a public host name.";
     for (const r of rows) {
       if (!KEY_RE.test(r.key)) return `Key '${r.key}': upper-case letters, digits and '_', e.g. JIRA_TOKEN.`;
       if (!HEADER_RE.test(r.header)) return `Key ${r.key}: the header is letters, digits and '-'.`;

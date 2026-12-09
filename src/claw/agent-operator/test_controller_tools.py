@@ -71,8 +71,9 @@ class ResolveTest(unittest.TestCase):
                                                                        "name": "vkumar4-jira"}}}),  # someone else's keys
                 ("vkumar4-jira", {"credentials": {"keys": own["keys"]}}),                  # no secretRef
                 ("vkumar4-jira", {"credentials": own, "alwaysOn": True}),
+                ("vkumar4-jira", {"credentials": own, "url": "https://mcp.default.svc/mcp"}),  # in-cluster
                 ("vkumar4-jira", {"credentials": own, "aliasSkills": ["github"]})):
-            table, phases = C._resolve_tools([_tool("t", skill, url=url, owner="vkumar4", **extra)])
+            table, phases = C._resolve_tools([_tool("t", skill, owner="vkumar4", **{"url": url, **extra})])
             self.assertEqual(phases, {"t": "Rejected"}, (skill, extra))
 
 

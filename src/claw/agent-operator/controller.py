@@ -751,6 +751,7 @@ def _own_tool_ok(spec, credentials):
     owner = spec.get("owner") or ""
     ref = (credentials or {}).get("secretRef") or {}
     return bool(_USERNAME_RE.match(owner) and credentials and spec.get("skill", "").startswith(owner + "-")
+                and _REMOTE_URL_RE.match(spec.get("url") or "")
                 and ref.get("namespace") == f"user-{owner}" and ref.get("name") == spec.get("skill")
                 and not spec.get("requiresIdentity") and not spec.get("alwaysOn")
                 and not spec.get("aliasSkills") and not spec.get("allowedRoles"))
