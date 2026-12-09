@@ -23,10 +23,11 @@ const MATRIX: Record<string, [string, string, RegExp, boolean]> = {
   "GET /api/agents/:ns/:name/grants": ["ROLE_VIEWER", "SCOPE_READ", /ownerOn\(req/, false],
   "POST /api/agents/:ns/:name/grants": ["ROLE_EDITOR", "SCOPE_GRANT", /ownerOn\(req/, true],
   "DELETE /api/agents/:ns/:name/grants/:grant": ["ROLE_EDITOR", "SCOPE_GRANT", /ownerOn\(req/, true],
-  // A connection is the caller's own: their username keys the namespace, the Tool must be theirs.
-  "GET /api/connections": ["ROLE_VIEWER", "SCOPE_READ", /filterToolsForCaller[\s\S]*validateUsername\(ctx\.username\)/, false],
-  "POST /api/connections/:skill": ["ROLE_EDITOR", "SCOPE_WRITE", /connectionTool\(req\)[\s\S]*validateUsername\(ctx\.username\)/, true],
-  "DELETE /api/connections/:skill": ["ROLE_EDITOR", "SCOPE_WRITE", /connectionTool\(req\)[\s\S]*validateUsername\(ctx\.username\)/, true],
+  // A connection is the caller's own: their username keys its namespace, Secret and Tool.
+  "GET /api/connections": ["ROLE_VIEWER", "SCOPE_READ", /listConnections\(validateUsername\(ctx\.username\)\)/, false],
+  "POST /api/connections": ["ROLE_EDITOR", "SCOPE_WRITE", /filterToolsForCaller[\s\S]*createConnection\(validateUsername\(ctx\.username\)/, true],
+  "PATCH /api/connections/:name": ["ROLE_EDITOR", "SCOPE_WRITE", /updateConnection\(validateUsername\(ctx\.username\)/, true],
+  "DELETE /api/connections/:name": ["ROLE_EDITOR", "SCOPE_WRITE", /deleteConnection\(validateUsername\(ctx\.username\)/, true],
 };
 
 const ROUTE_RE = /^app\.(get|post|patch|delete|all)\("([^"]+)",(.*)$/gm;

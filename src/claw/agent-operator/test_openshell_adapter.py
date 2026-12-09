@@ -179,10 +179,10 @@ def _ctx(name="oss", username="vkumar4", skills=("shell", "github"), allowlist=(
         name=name, namespace=f"agent-{username}-{name}", cr_namespace=f"user-{username}",
         owner=f"{username}@example.com", skills=list(skills), custom_tools=[], tools_deny=[],
         github_token="ghp-own", model={}, workspace_files=files or {}, runtime="openclaw",
-        spec={"webFetchAllowlist": list(allowlist)}, logger=_Logger())
+        spec={"webFetchAllowlist": list(allowlist), "owner": {"username": username}}, logger=_Logger())
 
 
-def _adapter(env=None, client=None, workspaces=None, mesh=False, litellm=None, tools=None, tokens=None):
+def _adapter(env=None, client=None, workspaces=None, mesh=False, litellm=None, tools=None, secrets=None):
     k8s = _K8s()
     routes_applied = []
     client = client or _Client()
@@ -193,7 +193,7 @@ def _adapter(env=None, client=None, workspaces=None, mesh=False, litellm=None, t
 
     core = types.SimpleNamespace(
         k8s=types.SimpleNamespace(client=k8s), tools=lambda: {**TOOLS, **(tools or {})}, mesh_ambient=mesh,
-        tool_credential=lambda spec, skill, entry, logger: (tokens or {}).get(skill),
+        tool_secret=lambda spec, tool, creds, logger: (secrets or {}).get(tool),
         identity_proxy_port_base=8901, identity_proxy_port_span=16,
         apply_identity_proxy=apply_identity_proxy,
         scale_identity_proxy=lambda ns, replicas, logger: client.calls.append(f"proxy={replicas}"))
@@ -1006,8 +1006,15 @@ if __name__ == "__main__":
 
 REMOTE = {"github-remote": {"url": "https://api.githubcopilot.com/mcp/", "transport": "streamable-http",
                             "requiresIdentity": False, "alwaysOn": False, "aliases": [],
-                            "credential": {"header": "authorization", "style": "bearer", "secretRef": None}}}
+                            "credentials": {"keys": [{"key": "GITHUB_TOKEN", "header": "authorization",
+                                                      "style": "bearer"}], "secretRef": None}}}
 PAT = "ghp_" + "x" * 36
+VALUES = {"github-remote": {"GITHUB_TOKEN": PAT}}
+OWN = {"vkumar4-jira": {"url": "https://jira.example.com/mcp", "transport": "streamable-http",
+                         "requiresIdentity": False, "alwaysOn": False, "aliases": [], "owner": "vkumar4",
+                         "credentials": {"keys": [{"key": "JIRA_TOKEN", "header": "authorization", "style": "bearer"},
+                                                  {"key": "JIRA_TENANT", "header": "x-tenant", "style": "header"}],
+                                         "secretRef": {"namespace": "user-vkumar4", "name": "vkumar4-jira"}}}}
 
 
 def _remote_ctx(**kw):
@@ -1015,56 +1022,68 @@ def _remote_ctx(**kw):
 
 
 class RemoteToolTest(unittest.TestCase):
-    def test_the_harness_gets_a_placeholder_header_never_the_token(self):
-        a, *_ = _adapter(tools=REMOTE, tokens={"github-remote": PAT})
+    def test_the_harness_gets_a_placeholder_header_never_the_value(self):
+        a, *_ = _adapter(tools=REMOTE, secrets=VALUES)
         config = a._config_json(_remote_ctx())
         server = json.loads(config)["mcp"]["servers"]["github-remote"]
         self.assertEqual(server, {"url": "https://api.githubcopilot.com/mcp/", "transport": "streamable-http",
-                                  "headers": {"authorization": "Bearer ${MCP_GITHUB_REMOTE_TOKEN}"}})
+                                  "headers": {"authorization": "Bearer ${MCP_GITHUB_REMOTE_GITHUB_TOKEN}"}})
         self.assertNotIn(PAT, config)
 
-    def test_a_tool_not_connected_yet_is_left_out_and_said_so(self):
+    def test_a_tool_without_its_secret_is_left_out(self):
         a, *_ = _adapter(tools=REMOTE)
-        ctx = _remote_ctx()
-        servers, routes = a._mcp_wiring(ctx)
+        servers, _ = a._mcp_wiring(_remote_ctx())
         self.assertNotIn("github-remote", servers)
-        self.assertFalse(any(r["url"].startswith("https://api.githubcopilot") for r in routes.values()))
-        self.assertTrue(any("github-remote" in w and "Connections" in w for w in ctx.logger.warnings))
 
-    def test_the_web_allowlist_gives_way_to_a_connected_tool_s_host(self):
-        a, *_ = _adapter(tools=REMOTE, tokens={"github-remote": PAT})
+    def test_a_connection_s_tool_gets_each_key_in_its_header(self):
+        a, *_ = _adapter(tools=OWN, secrets={"vkumar4-jira": {"JIRA_TOKEN": "t0k", "JIRA_TENANT": "acme"}})
+        ctx = _ctx(skills=("vkumar4-jira",))
+        servers, _ = a._mcp_wiring(ctx)
+        self.assertEqual(servers["vkumar4-jira"]["headers"], {
+            "authorization": "Bearer ${MCP_VKUMAR4_JIRA_JIRA_TOKEN}", "x-tenant": "${MCP_VKUMAR4_JIRA_JIRA_TENANT}"})
+        profile = a._tool_profile(ctx, a._remote_tools(ctx)[0])
+        self.assertEqual([(c.header_name, c.auth_style) for c in profile.credentials],
+                         [("authorization", "bearer"), ("x-tenant", "header")])
+
+    def test_a_connection_s_tool_is_never_another_user_s(self):
+        a, *_ = _adapter(tools=OWN, secrets={"vkumar4-jira": {"JIRA_TOKEN": "t", "JIRA_TENANT": "a"}})
+        ctx = _ctx(username="other", skills=("vkumar4-jira",))
+        self.assertEqual(a._remote_tools(ctx), [])
+        self.assertNotIn("vkumar4-jira", a._mcp_wiring(ctx)[0])
+
+    def test_the_web_allowlist_gives_way_to_a_remote_tool_s_host(self):
+        a, *_ = _adapter(tools=REMOTE, secrets=VALUES)
         ctx = _remote_ctx(allowlist=("githubcopilot.com", "example.com"))
         hosts = [e["host"] for e in _rules(a, ctx)["network_policies"]["web_fetch"]["endpoints"]]
         self.assertEqual(hosts, ["example.com", "**.example.com"])
         self.assertTrue(any("githubcopilot.com" in w for w in ctx.logger.warnings))
 
-    def test_a_new_sandbox_starts_with_the_tool_s_provider_holding_the_token(self):
-        a, client, *_ = _adapter(tools=REMOTE, tokens={"github-remote": PAT})
+    def test_a_new_sandbox_starts_with_the_tool_s_provider_holding_the_values(self):
+        a, client, *_ = _adapter(tools=REMOTE, secrets=VALUES)
         a.create(_remote_ctx())
         stub = client._stub
         profile = stub.profiles["eat-mcp-github-remote"]
         self.assertEqual([(e.host, e.port) for e in profile.endpoints], [("api.githubcopilot.com", 443)])
-        self.assertEqual(list(profile.credentials[0].env_vars), ["MCP_GITHUB_REMOTE_TOKEN"])
+        self.assertEqual(list(profile.credentials[0].env_vars), ["MCP_GITHUB_REMOTE_GITHUB_TOKEN"])
         provider = stub.tool_providers["mcp-github-remote"]
-        self.assertEqual(dict(provider.credentials), {"MCP_GITHUB_REMOTE_TOKEN": PAT})
+        self.assertEqual(dict(provider.credentials), {"MCP_GITHUB_REMOTE_GITHUB_TOKEN": PAT})
         self.assertEqual(provider.profile_workspace, "agent-vkumar4-oss")
         self.assertIn("mcp-github-remote", list(client.created[0]["spec"].providers))
-        env = dict(client.created[0]["spec"].environment)
-        self.assertNotIn(PAT, json.dumps(env))
+        self.assertNotIn(PAT, json.dumps(dict(client.created[0]["spec"].environment)))
 
-    def test_a_new_token_updates_the_provider_and_an_unchanged_one_does_not(self):
-        a, client, *_ = _adapter(tools=REMOTE, tokens={"github-remote": PAT})
+    def test_new_values_update_the_provider_and_unchanged_ones_do_not(self):
+        a, client, *_ = _adapter(tools=REMOTE, secrets=VALUES)
         a._sync_tool_providers(_remote_ctx())
         a._sync_tool_providers(_remote_ctx())
         self.assertNotIn("UpdateProvider", [m for m, _ in client._stub.calls])
-        b, _, *_ = _adapter(client=client, tools=REMOTE, tokens={"github-remote": "ghp_" + "y" * 36})
+        b, *_ = _adapter(client=client, tools=REMOTE, secrets={"github-remote": {"GITHUB_TOKEN": "ghp_" + "y" * 36}})
         b._sync_tool_providers(_remote_ctx())
         self.assertEqual([m for m, _ in client._stub.calls].count("UpdateProvider"), 1)
         self.assertEqual(dict(client._stub.tool_providers["mcp-github-remote"].credentials),
-                         {"MCP_GITHUB_REMOTE_TOKEN": "ghp_" + "y" * 36})
+                         {"MCP_GITHUB_REMOTE_GITHUB_TOKEN": "ghp_" + "y" * 36})
 
     def test_a_running_sandbox_gets_the_provider_attached_and_loses_a_removed_one(self):
-        a, client, *_ = _adapter(tools=REMOTE, tokens={"github-remote": PAT})
+        a, client, *_ = _adapter(tools=REMOTE, secrets=VALUES)
         client._stub.sandbox_providers = ["genai-gateway", "mcp-old-tool"]
         a._sync_tool_providers(_remote_ctx(), a._sandbox(_remote_ctx()))
         calls = [(m, getattr(r, "provider", "")) for m, r in client._stub.calls]

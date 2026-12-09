@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # A platform MCP server that agents reach through a skill. A Tool with requiresIdentity
 # receives the agent's token, so creating one is a cluster-admin action. A Tool with a credential
-# is a remote server (e.g. GitHub's): each user's token, or the one in secretRef, reaches it
-# through an OpenShell provider, so the agent never holds it.
+# is a remote server (e.g. GitHub's): the keys in each user's connection, or in secretRef, reach
+# it through an OpenShell provider, so the agent never holds them. A Tool with an owner is a
+# user's own connection (made by the console): visible to, and wired into, only their agents.
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
@@ -30,6 +31,7 @@ spec:
         - {name: Skill, type: string, jsonPath: .spec.skill}
         - {name: Identity, type: boolean, jsonPath: .spec.requiresIdentity}
         - {name: AlwaysOn, type: boolean, jsonPath: .spec.alwaysOn}
+        - {name: Owner, type: string, jsonPath: .spec.owner}
         - {name: Phase, type: string, jsonPath: .status.phase}
         - {name: URL, type: string, jsonPath: .spec.url, priority: 1}
         - {name: Aliases, type: string, jsonPath: .spec.aliasSkills, priority: 1}
@@ -42,10 +44,18 @@ spec:
               type: object
               required: [skill, url]
               x-kubernetes-validations:
-                - rule: "has(self.credential) || self.url.matches(r'^https?://[^/]*\\.svc(\\.cluster\\.local)?([:/]|$)')"
-                  message: an off-cluster url needs a credential
-                - rule: "!has(self.credential) || !self.requiresIdentity"
-                  message: a remote server (credential) cannot also receive the agent's identity token
+                - rule: "has(self.credentials) || self.url.matches(r'^https?://[^/]*\\.svc(\\.cluster\\.local)?([:/]|$)')"
+                  message: an off-cluster url needs credentials
+                - rule: "!has(self.credentials) || !self.requiresIdentity"
+                  message: a remote server (credentials) cannot also receive the agent's identity token
+                - rule: >-
+                    !has(self.owner) || (has(self.credentials) && has(self.credentials.secretRef)
+                    && self.credentials.secretRef.namespace == 'user-' + self.owner
+                    && self.credentials.secretRef.name == self.skill && self.skill.startsWith(self.owner + '-')
+                    && !self.requiresIdentity && !self.alwaysOn && !has(self.aliasSkills) && !has(self.allowedRoles))
+                  message: >-
+                    a user's own Tool is a remote server named <owner>-<name>, its keys in Secret
+                    <owner>-<name> of namespace user-<owner>, with no identity, always-on, alias or role settings
               properties:
                 skill:
                   type: string
@@ -63,36 +73,57 @@ spec:
                   type: string
                   maxLength: 253
                   description: >-
-                    The MCP endpoint: an in-cluster Service URL (".svc"), or, with a credential, an
+                    The MCP endpoint: an in-cluster Service URL (".svc"), or, with credentials, an
                     https:// URL on a public host name.
                   pattern: '^(https?://[a-z0-9]([-a-z0-9]*[a-z0-9])?\.[a-z0-9]([-a-z0-9]*[a-z0-9])?\.svc(\.cluster\.local)?|https://([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z]{2,63})(:[0-9]{1,5})?(/[^\s]*)?$'
                 transport:
                   type: string
                   enum: [sse, streamable-http]
                   default: sse
-                credential:
+                credentials:
                   type: object
+                  required: [keys]
                   description: >-
-                    A remote server's token, sent as "Bearer <token>" in `header`. Without secretRef
-                    each user saves their own on the console's Connections page.
+                    A remote server's keys. Without secretRef each user saves the values once, as a
+                    console connection named after the skill; with it everyone shares one Secret.
                   properties:
-                    header:
-                      type: string
-                      maxLength: 64
-                      pattern: '^[A-Za-z0-9-]+$'
-                      default: authorization
+                    keys:
+                      type: array
+                      minItems: 1
+                      maxItems: 8
+                      description: The keys the server expects, and the header each goes in.
+                      items:
+                        type: object
+                        required: [key]
+                        properties:
+                          key:
+                            type: string
+                            pattern: '^[A-Z][A-Z0-9_]{0,62}$'
+                            description: The key's name in the connection's Secret, e.g. JIRA_TOKEN.
+                          header:
+                            type: string
+                            maxLength: 64
+                            pattern: '^[A-Za-z0-9-]+$'
+                            default: authorization
+                          style:
+                            type: string
+                            enum: [bearer, header]
+                            default: bearer
+                            description: bearer sends "Bearer <value>"; header sends the value as it is.
+                          description:
+                            type: string
+                            maxLength: 256
                     secretRef:
                       type: object
-                      description: One token for every agent (an organisation's), from this Secret.
+                      description: One secret for every agent (an organisation's), holding the keys.
                       required: [namespace, name]
                       properties:
                         namespace: {type: string, maxLength: 63}
                         name: {type: string, maxLength: 253}
-                        key: {type: string, maxLength: 253, default: token}
                     help:
                       type: string
                       maxLength: 256
-                      description: Shown on the Connections page, e.g. how to make the token.
+                      description: Shown to users making a connection, e.g. how to make the token.
                 requiresIdentity:
                   type: boolean
                   default: false
@@ -109,6 +140,12 @@ spec:
                   items:
                     type: string
                     maxLength: 64
+                owner:
+                  type: string
+                  pattern: '^[a-z0-9]{1,39}$'
+                  description: >-
+                    The username whose console connection this is; only their agents get it, and
+                    only they see it. Set by the console API.
                 description:
                   type: string
                   maxLength: 256

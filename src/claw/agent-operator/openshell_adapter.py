@@ -28,13 +28,20 @@ IDENTITY_PROXY_SERVICE = "identity-proxy"
 # The agent's own GitHub PAT: header the GitHub MCP server reads, file the identity proxy reads.
 GITHUB_TOKEN_HEADER = "X-Agent-Github-Token"
 GITHUB_TOKEN_CRED_FILE = "github_token"
-# A remote MCP server's token (a Tool with a credential) never enters the sandbox: an OpenShell
-# provider holds it, the sandbox sees a placeholder, and the supervisor puts the token in the
-# header of requests to that server's host only.
+# A remote MCP server's keys (a Tool's credentials) never enter the
+# sandbox: an OpenShell provider holds them, the sandbox sees placeholders, and the supervisor
+# puts each in its header of requests to that server's host only.
 TOOL_PROVIDER_PREFIX = "mcp-"
 TOOL_PROFILE_PREFIX = "eat-mcp-"
 TOOL_LABEL = "intel-stack.io/tool"
-TOOL_TOKEN_SHA_LABEL = "intel-stack.io/token-sha256"
+TOOL_VALUES_SHA_LABEL = "intel-stack.io/values-sha256"
+_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,62}$")
+_HEADER_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+# A remote MCP server: HTTPS to a public host name, never an IP or an in-cluster name.
+REMOTE_URL_RE = re.compile(
+    r"^https://(?=[^/:]*[a-z])([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(:[0-9]{1,5})?(/[^\s]*)?$")
+# OpenShell's auth styles: "bearer" sends "Bearer <value>", "header" the value as it is.
+CREDENTIAL_STYLES = ("bearer", "header")
 OPERATOR_LABELS = {"app.kubernetes.io/managed-by": "agent-operator"}
 NO_KEY = harnesses.NO_KEY
 # OpenClaw's system prompt alone is about 19,500 tokens a turn, so a smaller context cannot hold
@@ -224,9 +231,29 @@ def _url_endpoint(url):
     return _endpoint(u.hostname, u.port or (443 if u.scheme == "https" else 80))
 
 
-def _token_env(skill):
-    """The variable that holds a remote Tool's placeholder, e.g. MCP_GITHUB_REMOTE_TOKEN."""
-    return "MCP_" + re.sub(r"[^A-Z0-9]", "_", skill.upper()) + "_TOKEN"
+def _key_env(tool, key):
+    """The variable that holds a key's placeholder, e.g. MCP_JIRA_JIRA_TOKEN."""
+    return f"MCP_{re.sub(r'[^A-Z0-9]', '_', tool.upper())}_{key}"
+
+
+def normalize_credentials(credentials):
+    """A Tool's `credentials` as {"keys": [{key, header, style}], "secretRef"},
+    or None when absent or malformed (a malformed one must not half-wire a server)."""
+    if not isinstance(credentials, dict):
+        return None
+    keys, seen = [], set()
+    for k in credentials.get("keys") or []:
+        key, header = (k or {}).get("key", ""), ((k or {}).get("header") or "authorization").lower()
+        style = (k or {}).get("style") or "bearer"
+        if not _KEY_RE.match(key) or not _HEADER_RE.match(header) or style not in CREDENTIAL_STYLES \
+                or key in seen or header in {h["header"] for h in keys}:
+            return None
+        seen.add(key)
+        keys.append({"key": key, "header": header, "style": style})
+    if not keys:
+        return None
+    ref = credentials.get("secretRef")
+    return {"keys": keys, "secretRef": ref if isinstance(ref, dict) and ref.get("name") else None}
 
 
 def _covers(domain, host):
@@ -373,27 +400,28 @@ class OpenShellAdapter:
         ctx.logger.info(f"Attached the {self.os_cfg['providerName']} provider to '{ctx.name}' (its pods restart)")
         self.client.wait_ready(ctx.name, workspace=ctx.namespace)
 
-    # ── Remote Tools' credentials: one OpenShell provider each ────────────────
-    def _tool_profile(self, ctx, skill, entry):
-        """The provider profile for a remote Tool: its token, as a bearer header, for its host only,
-        and only from the harness's binaries."""
+    # ── Remote tools' keys: one OpenShell provider each ──────────────────────
+    def _tool_profile(self, ctx, tool):
+        """The provider profile for a remote tool: each key in its header, for its host only and
+        only from the harness's binaries."""
         from google.protobuf import json_format  # noqa: PLC0415
         pb, _ = self._pb()
-        url = urllib.parse.urlsplit(entry["url"])
+        url = urllib.parse.urlsplit(tool["url"])
         return json_format.ParseDict({
-            "id": TOOL_PROFILE_PREFIX + skill,
-            "display_name": f"{skill} (remote MCP server)",
-            "description": f"The user's token for {url.hostname}, injected by the supervisor",
+            "id": TOOL_PROFILE_PREFIX + tool["name"],
+            "display_name": f"{tool['name']} (remote MCP server)",
+            "description": f"Keys for {url.hostname}, injected by the supervisor",
             "category": "PROVIDER_PROFILE_CATEGORY_OTHER",
-            "credentials": [{"name": "token", "env_vars": [_token_env(skill)], "required": True,
-                             "auth_style": "bearer", "header_name": entry["credential"]["header"]}],
+            "credentials": [{"name": k["key"].lower(), "env_vars": [_key_env(tool["name"], k["key"])],
+                             "required": True, "auth_style": k["style"], "header_name": k["header"]}
+                            for k in tool["credentials"]["keys"]],
             "endpoints": [_endpoint(url.hostname, url.port or 443, "rest")],
             "binaries": [{"path": b} for b in self.harness(ctx).binaries],
-        }, pb.ProviderProfile(), ignore_unknown_fields=False)
+        }, pb.ProviderProfile())
 
-    def _ensure_tool_profile(self, ctx, skill, entry):
+    def _ensure_tool_profile(self, ctx, tool):
         pb, _ = self._pb()
-        want = self._tool_profile(ctx, skill, entry)
+        want = self._tool_profile(ctx, tool)
         fields = ("credentials", "endpoints", "binaries")
         try:
             have = self.client._stub.GetProviderProfile(pb.GetProviderProfileRequest(
@@ -410,24 +438,24 @@ class OpenShellAdapter:
         self._rpc("UpdateProviderProfiles", pb.UpdateProviderProfilesRequest(
             workspace_scope=self._scope(ctx), id=want.id, profile=want,
             expected_resource_version=have.resource_version))
-        ctx.logger.info(f"Updated the provider profile of tool '{skill}' in '{ctx.namespace}'")
+        ctx.logger.info(f"Updated the provider profile of tool '{tool['name']}' in '{ctx.namespace}'")
 
     def _sync_tool_providers(self, ctx, sandbox=None):
-        """A provider per remote Tool with a token, made or given the new token; attached to, and
+        """A provider per remote tool with its keys, made or given new values; attached to, and
         the ones no longer wanted detached from and deleted with, `sandbox` when it exists.
 
-        Returns the wanted provider names. The token's hash, a label, tells a new token apart
-        without reading the stored one back."""
+        Returns the wanted provider names. A hash of the values, a label, tells new values apart
+        without reading the stored ones back."""
         pb, dm = self._pb()
         scope, wanted = self._scope(ctx), []
-        for skill, entry, token in self._remote_tools(ctx):
-            name = TOOL_PROVIDER_PREFIX + skill
-            self._ensure_tool_profile(ctx, skill, entry)
-            labels = {**OPERATOR_LABELS, TOOL_LABEL: skill,
-                      TOOL_TOKEN_SHA_LABEL: hashlib.sha256(token.encode()).hexdigest()[:16]}
+        for tool in self._remote_tools(ctx):
+            name = TOOL_PROVIDER_PREFIX + tool["name"]
+            self._ensure_tool_profile(ctx, tool)
+            sha = hashlib.sha256(json.dumps(tool["values"], sort_keys=True).encode()).hexdigest()[:16]
+            labels = {**OPERATOR_LABELS, TOOL_LABEL: tool["name"], TOOL_VALUES_SHA_LABEL: sha}
             provider = dm.Provider(metadata=dm.ObjectMeta(name=name, labels=labels),
-                                   type=TOOL_PROFILE_PREFIX + skill, profile_workspace=ctx.namespace,
-                                   credentials={_token_env(skill): token})
+                                   type=TOOL_PROFILE_PREFIX + tool["name"], profile_workspace=ctx.namespace,
+                                   credentials={_key_env(tool["name"], k): v for k, v in tool["values"].items()})
             try:
                 have = self.client._stub.GetProvider(pb.GetProviderRequest(
                     workspace_scope=scope, name=name), timeout=30).provider
@@ -435,13 +463,13 @@ class OpenShellAdapter:
                 if _status(e) != "NOT_FOUND":
                     raise
                 self._rpc("CreateProvider", pb.CreateProviderRequest(workspace_scope=scope, provider=provider))
-                ctx.logger.info(f"Created the provider of tool '{skill}' in '{ctx.namespace}'")
+                ctx.logger.info(f"Created the provider of tool '{tool['name']}' in '{ctx.namespace}'")
             else:
-                if dict(have.metadata.labels).get(TOOL_TOKEN_SHA_LABEL) != labels[TOOL_TOKEN_SHA_LABEL]:
+                if dict(have.metadata.labels).get(TOOL_VALUES_SHA_LABEL) != sha:
                     provider.metadata.id = have.metadata.id
                     provider.metadata.resource_version = have.metadata.resource_version
                     self._rpc("UpdateProvider", pb.UpdateProviderRequest(workspace_scope=scope, provider=provider))
-                    ctx.logger.info(f"Gave the provider of tool '{skill}' in '{ctx.namespace}' its new token")
+                    ctx.logger.info(f"Gave the provider of tool '{tool['name']}' in '{ctx.namespace}' its new values")
             wanted.append(name)
         if sandbox is None:
             return wanted
@@ -789,29 +817,29 @@ class OpenShellAdapter:
     @staticmethod
     def _requested_tools(ctx, registry):
         """The Registered Tools this agent has: its skills, their aliases, and the always-on ones.
-        Each entry's aliases are already conflict-free."""
+        Each entry's aliases are already conflict-free. A user's own Tool (a console connection,
+        `owner`) is only ever their agents'."""
+        username = ((ctx.spec or {}).get("owner") or {}).get("username")
+        registry = {s: e for s, e in registry.items() if not e.get("owner") or e["owner"] == username}
         requested = set(ctx.skills or [])
         requested |= {s for s, e in registry.items()
                       if e.get("alwaysOn") or requested & set(e.get("aliases") or [])}
         return sorted(requested & set(registry))
 
     def _remote_tools(self, ctx):
-        """[(skill, entry, token)] of the agent's remote Tools that have a token, read once per
-        reconcile. One without is left out, and said so: the user has not connected it yet."""
+        """[{name, url, transport, credentials, values}] of the agent's remote Tools whose keys
+        are all there, read once per reconcile. One left out is said so (no connection yet)."""
         cached = getattr(ctx, "_remote_tools", None)
         if cached is not None:
             return cached
         registry, found = self.core.tools(), []
         for skill in self._requested_tools(ctx, registry):
             entry = registry[skill]
-            if not entry.get("credential"):
+            if not entry.get("credentials"):
                 continue
-            token = self.core.tool_credential(ctx.spec, skill, entry, ctx.logger)
-            if token:
-                found.append((skill, entry, token))
-            else:
-                ctx.logger.warning(f"agent '{ctx.name}': tool '{skill}' has no token yet (the console's "
-                                   "Connections page); it is left out")
+            values = self.core.tool_secret(ctx.spec, skill, entry["credentials"], ctx.logger)
+            if values:
+                found.append({**entry, "name": skill, "values": values})
         ctx._remote_tools = found
         return found
 
@@ -819,15 +847,16 @@ class OpenShellAdapter:
         """(servers for the harness config, routes for the identity proxy), from one pass so they agree."""
         servers = {t["name"]: {"url": t["url"], "transport": "sse"}
                    for t in ctx.custom_tools if t.get("name") and t.get("url")}
+        # A remote server without all its keys would only refuse the agent: it is left out.
+        for tool in self._remote_tools(ctx):
+            servers[tool["name"]] = {"url": tool["url"], "transport": tool["transport"], "headers": {
+                k["header"]: ("Bearer " if k["style"] == "bearer" else "") + f"${{{_key_env(tool['name'], k['key'])}}}"
+                for k in tool["credentials"]["keys"]}}
         registry = self.core.tools()
-        remote = {skill: entry for skill, entry, _ in self._remote_tools(ctx)}
         identity_scopes = {}
         for skill in self._requested_tools(ctx, registry):
             entry = registry[skill]
-            if entry.get("credential"):
-                if skill in remote:  # without a token the server would only refuse the agent
-                    servers[skill] = {"url": entry["url"], "transport": entry.get("transport", "sse"),
-                                      "headers": {entry["credential"]["header"]: f"Bearer ${{{_token_env(skill)}}}"}}
+            if entry.get("credentials"):
                 continue
             if entry.get("requiresIdentity"):
                 identity_scopes[skill] = f"mcp-{skill}"
@@ -924,14 +953,14 @@ class OpenShellAdapter:
             rules["agent_services"] = {"name": "agent-services", "binaries": node, "endpoints": endpoints}
         # OpenShell refuses a provider whose host an uninspected rule also reaches: the token
         # could leave around the proxy. Such an allowlist entry gives way to the Tool.
-        remote_hosts = [urllib.parse.urlsplit(e["url"]).hostname for _, e, _ in self._remote_tools(ctx)]
+        remote_hosts = [urllib.parse.urlsplit(t["url"]).hostname for t in self._remote_tools(ctx)]
         allowlist = []
         for entry in ctx.spec.get("webFetchAllowlist") or []:
             domain = _web_domain(entry)
             covered = [h for h in remote_hosts if domain and _covers(domain, h)]
             if covered:
                 ctx.logger.warning(f"webFetchAllowlist entry {entry!r} is skipped: {covered[0]} is a "
-                                   "connected tool's server, reached only with its credential")
+                                   "remote tool's server, reached only with its keys")
             else:
                 allowlist.append(entry)
         web = _web_hosts(allowlist, ctx.logger)

@@ -44,20 +44,36 @@ class ResolveTest(unittest.TestCase):
             _tool("other", "other", created="2026-01-03T00:00:00Z", aliasSkills=["shell"])])
         self.assertEqual((table["sandbox"]["aliases"], table["other"]["aliases"]), (["shell"], []))
 
-    def test_a_remote_server_needs_a_credential_and_https_to_a_host_name(self):
-        cred = {"header": "Authorization"}
+    def test_a_remote_server_needs_credentials_and_https_to_a_host_name(self):
+        creds = {"keys": [{"key": "GITHUB_TOKEN", "header": "Authorization"}]}
         table, phases = C._resolve_tools([_tool("gh", "github-remote", url="https://api.githubcopilot.com/mcp/",
-                                                transport="streamable-http", credential=cred)])
+                                                transport="streamable-http", credentials=creds)])
         self.assertEqual(phases, {"gh": "Registered"})
-        self.assertEqual(table["github-remote"]["credential"],
-                         {"header": "authorization", "style": "bearer", "secretRef": None})
-        self.assertEqual(table["github-remote"]["transport"], "streamable-http")
-        for url, extra in (("https://api.githubcopilot.com/mcp/", {}),            # no credential
-                           ("http://api.githubcopilot.com/mcp/", {"credential": cred}),   # not HTTPS
-                           ("https://140.82.112.21/mcp/", {"credential": cred}),          # an IP
-                           ("https://api.githubcopilot.com/mcp/", {"credential": cred, "requiresIdentity": True})):
+        self.assertEqual(table["github-remote"]["credentials"], {
+            "keys": [{"key": "GITHUB_TOKEN", "header": "authorization", "style": "bearer"}], "secretRef": None})
+        bad_keys = {"keys": [{"key": "lower-case"}]}
+        for url, extra in (("https://api.githubcopilot.com/mcp/", {}),                       # no credentials
+                           ("http://api.githubcopilot.com/mcp/", {"credentials": creds}),     # not HTTPS
+                           ("https://140.82.112.21/mcp/", {"credentials": creds}),            # an IP
+                           ("https://api.githubcopilot.com/mcp/", {"credentials": bad_keys}),  # malformed
+                           ("https://api.githubcopilot.com/mcp/", {"credentials": creds, "requiresIdentity": True})):
             table, phases = C._resolve_tools([_tool("gh", "github-remote", url=url, **extra)])
             self.assertEqual((table, phases), ({}, {"gh": "Rejected"}), (url, extra))
+
+    def test_a_user_s_own_tool_is_theirs_only_and_has_no_privileges(self):
+        own = {"keys": [{"key": "JIRA_TOKEN"}], "secretRef": {"namespace": "user-vkumar4", "name": "vkumar4-jira"}}
+        url = "https://jira.example.com/mcp"
+        table, phases = C._resolve_tools([_tool("t", "vkumar4-jira", url=url, owner="vkumar4", credentials=own)])
+        self.assertEqual((phases, table["vkumar4-jira"]["owner"]), ({"t": "Registered"}, "vkumar4"))
+        for skill, extra in (
+                ("other-jira", {"credentials": own}),                                     # not named after them
+                ("vkumar4-jira", {"credentials": {**own, "secretRef": {"namespace": "user-other",
+                                                                       "name": "vkumar4-jira"}}}),  # someone else's keys
+                ("vkumar4-jira", {"credentials": {"keys": own["keys"]}}),                  # no secretRef
+                ("vkumar4-jira", {"credentials": own, "alwaysOn": True}),
+                ("vkumar4-jira", {"credentials": own, "aliasSkills": ["github"]})):
+            table, phases = C._resolve_tools([_tool("t", skill, url=url, owner="vkumar4", **extra)])
+            self.assertEqual(phases, {"t": "Rejected"}, (skill, extra))
 
 
 if __name__ == "__main__":

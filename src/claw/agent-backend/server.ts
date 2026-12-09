@@ -23,7 +23,8 @@ import {
   listAgentsForUser, listAllAgents, createAgent, deleteAgent, setDesiredState, patchAgentCapabilities,
   updateAgentModel, updateAgentGithubToken, getAgentProvisioning, listGrantsForAgent, createGrant, revokeGrant,
   listRegisteredTools, resourceVersionOf, HARNESSES, type ModelFields,
-  listConnections, saveConnection, removeConnection, validateConnectionToken, validateUsername,
+  validateUsername, listConnections, createConnection, updateConnection, deleteConnection,
+  validateConnectionName, validateServer,
 } from "./lib/k8s.js";
 import { sanitizeWorkspace, normalizeWebFetchAllowlist } from "./lib/workspace.js";
 import { listGateways } from "./lib/models.js";
@@ -182,35 +183,36 @@ app.get("/api/tools", requireRole(ROLE_VIEWER), requireScope(SCOPE_READ), handle
   res.json({ tools: filterToolsForCaller(requireCtx(req), await listRegisteredTools()) });
 }));
 
-// ── Connections: the caller's own tokens for remote MCP servers ──────────────
-// Write-only: a token is stored as a Secret in the caller's namespace and never returned.
-async function connectionTool(req: Request) {
-  const skill = String(req.params.skill);
-  const tool = filterToolsForCaller(requireCtx(req), await entitledTools("connection")).find((t) => t.skill === skill);
-  if (!tool?.credential) throw new HttpError(404, `no remote tool '${skill}' you may connect`);
-  if (tool.credential.shared) throw new HttpError(409, `'${skill}' uses a token the platform provides`);
-  return tool;
-}
-
+// ── Connections: the caller's remote MCP servers and their keys ──────────────
+// Write-only: Secret <username>-<name> in the caller's namespace; key names are listed, values
+// never returned. An own server also gets a Tool <username>-<name> only the caller sees.
 app.get("/api/connections", requireRole(ROLE_VIEWER), requireScope(SCOPE_READ), handled(async (req, res) => {
   const ctx = requireCtx(req);
-  const tools = filterToolsForCaller(ctx, await entitledTools("connection.list"));
-  res.json({ connections: await listConnections(validateUsername(ctx.username), tools) });
+  res.json({ connections: await listConnections(validateUsername(ctx.username)) });
 }));
 
-app.post("/api/connections/:skill", requireRole(ROLE_EDITOR), requireScope(SCOPE_WRITE), audited("connection.save", "connection", (req) => String(req.params.skill), async (req, res) => {
+app.post("/api/connections", requireRole(ROLE_EDITOR), requireScope(SCOPE_WRITE), audited("connection.create", "connection", (req) => String(req.body?.name ?? ""), async (req, res) => {
   const ctx = requireCtx(req);
   req.decision = { decidedBy: "role" }; // the caller's own namespace
-  const token = validateConnectionToken(req.body?.token);
-  const tool = await connectionTool(req);
-  res.json({ ok: true, connected: true, ...(await saveConnection(validateUsername(ctx.username), tool, token)) });
+  const server = req.body?.server ? validateServer(req.body.server) : undefined;
+  const name = validateConnectionName(req.body?.name, !!server);
+  const tools = filterToolsForCaller(ctx, await entitledTools("connection.create"));
+  const allowed = (skill: string) => tools.some((t) => t.skill === skill);
+  res.status(201).json({ ok: true, ...(await createConnection(validateUsername(ctx.username), name, req.body?.values, server, allowed)) });
 }));
 
-app.delete("/api/connections/:skill", requireRole(ROLE_EDITOR), requireScope(SCOPE_WRITE), audited("connection.remove", "connection", (req) => String(req.params.skill), async (req, res) => {
+app.patch("/api/connections/:name", requireRole(ROLE_EDITOR), requireScope(SCOPE_WRITE), audited("connection.update", "connection", (req) => String(req.params.name), async (req, res) => {
   const ctx = requireCtx(req);
   req.decision = { decidedBy: "role" };
-  const tool = await connectionTool(req);
-  res.json({ ok: true, connected: false, ...(await removeConnection(validateUsername(ctx.username), tool)) });
+  const name = validateConnectionName(req.params.name, false);
+  res.json({ ok: true, ...(await updateConnection(validateUsername(ctx.username), name, req.body?.values)) });
+}));
+
+app.delete("/api/connections/:name", requireRole(ROLE_EDITOR), requireScope(SCOPE_WRITE), audited("connection.delete", "connection", (req) => String(req.params.name), async (req, res) => {
+  const ctx = requireCtx(req);
+  req.decision = { decidedBy: "role" };
+  const name = validateConnectionName(req.params.name, false);
+  res.json({ ok: true, ...(await deleteConnection(validateUsername(ctx.username), name)) });
 }));
 
 // The model gateways agents may use and their chat models, for the console's pickers.
@@ -242,7 +244,9 @@ app.post("/api/agents", requireRole(ROLE_EDITOR), requireScope(SCOPE_WRITE), aud
     ownerUsername: ctx.username || undefined,
     requestId: req.requestId,
     skills,
-    tools: Array.isArray(body.tools) ? body.tools : undefined,
+    tools: Array.isArray(body.tools)
+      ? body.tools.filter((t: any) => t?.name && t?.url).map((t: any) => ({ name: String(t.name), url: String(t.url) }))
+      : undefined,
     toolsDeny: strList(body.toolsDeny),
     workspace: sanitizeWorkspace(body.workspace),
     webFetchAllowlist: normalizeWebFetchAllowlist(body.webFetchAllowlist),

@@ -10,7 +10,7 @@ metadata:
     app.kubernetes.io/name: agent-operator
 rules:
   # Prunes the credential Secrets it replaced. In a user's namespace: lists their connections
-  # (only names and labels are shown) and replaces one in place when its token changes.
+  # (only names and key names are shown), replaces values in one, and removes one.
   - apiGroups: [""]
     resources: ["secrets"]
-    verbs: ["list", "update", "delete"]
+    verbs: ["get", "list", "patch", "delete"]

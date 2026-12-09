@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { sanitizeWorkspace, normalizeWebFetchAllowlist } from "../lib/workspace.js";
-import { validateAgentNaming, agentNamespace, validateRuntime, HARNESSES, harnessOf, validateConnectionToken, validateUsername } from "../lib/k8s.js";
+import { validateAgentNaming, agentNamespace, validateRuntime, HARNESSES, harnessOf, validateUsername, validateConnectionName, validateConnectionValues, validateServer, connectionSecretName } from "../lib/k8s.js";
 import { ownerNamespace } from "../lib/identity.js";
 import { parseIfMatch } from "../lib/http.js";
 import { crossSiteRefusal } from "../lib/security/context.js";
@@ -73,13 +73,41 @@ test("runtime: openclaw by default and the only harness; within 19 characters, o
   assert.deepEqual([{}, { runtime: "openshell" }, { runtime: "claw" }].map(harnessOf), ["openclaw", "openclaw", "claw"]);
 });
 
-test("a connection token is one header value; the platform adds 'Bearer '", () => {
-  assert.equal(validateConnectionToken("  ghp_abc123  "), "ghp_abc123");
-  assert.equal(validateConnectionToken("Bearer github_pat_X"), "github_pat_X");
-  assert.equal(validateConnectionToken("tok\n"), "tok"); // a pasted line break at the end
-  for (const bad of ["", "   ", "a b", "abc\r\nX-Evil: 1", "a\tb", "x".repeat(4097), "é", 42, undefined]) {
-    assert.throws(() => validateConnectionToken(bad), (e: any) => e.status === 400, String(bad));
+test("a connection's values are header lines, exactly the keys its server takes", () => {
+  const keys = ["JIRA_TOKEN", "JIRA_EMAIL"];
+  assert.deepEqual(validateConnectionValues({ JIRA_TOKEN: "  abc  ", JIRA_EMAIL: "me@x.com" }, keys), { JIRA_TOKEN: "abc", JIRA_EMAIL: "me@x.com" });
+  assert.equal(validateConnectionValues({ JIRA_TOKEN: "tok\n", JIRA_EMAIL: "e" }, keys).JIRA_TOKEN, "tok"); // a pasted line break
+  assert.deepEqual(validateConnectionValues({ JIRA_TOKEN: "new" }, keys, true), { JIRA_TOKEN: "new" }); // replace one
+  for (const bad of [{}, { JIRA_TOKEN: "a" }, { JIRA_TOKEN: "a", JIRA_EMAIL: "b", OTHER: "c" }, { JIRA_TOKEN: "", JIRA_EMAIL: "b" },
+                     { JIRA_TOKEN: "a\r\nX-Evil: 1", JIRA_EMAIL: "b" }, { JIRA_TOKEN: "x".repeat(8193), JIRA_EMAIL: "b" },
+                     { JIRA_TOKEN: "é", JIRA_EMAIL: "b" }, { JIRA_TOKEN: 42, JIRA_EMAIL: "b" }, [], "x", null]) {
+    assert.throws(() => validateConnectionValues(bad, keys), (e: any) => e.status === 400, JSON.stringify(bad));
   }
+});
+
+test("an own server is https to a public host with 1 to 8 keys, each in its own header", () => {
+  assert.deepEqual(validateServer({ url: "https://mcp.atlassian.com/v1/mcp", keys: [{ key: "JIRA_TOKEN" }, { key: "JIRA_SITE", header: "X-Site", style: "header" }] }), {
+    url: "https://mcp.atlassian.com/v1/mcp", transport: "streamable-http",
+    keys: [{ key: "JIRA_TOKEN", header: "authorization", style: "bearer" }, { key: "JIRA_SITE", header: "x-site", style: "header" }],
+  });
+  const k = [{ key: "T" }];
+  for (const bad of [{ url: "http://mcp.example.com/mcp", keys: k }, { url: "https://10.0.0.1/mcp", keys: k },
+                     { url: "https://mcp-x.default.svc/mcp", keys: k }, { url: "https://localhost/mcp", keys: k },
+                     { url: "https://mcp.example.com", keys: [] }, { url: "https://mcp.example.com", keys: k, transport: "ws" },
+                     { url: "https://mcp.example.com", keys: [{ key: "t" }] }, { url: "https://mcp.example.com", keys: [{ key: "A" }, { key: "B" }] },
+                     { url: "https://mcp.example.com", keys: [{ key: "A", header: "a b" }] }, null]) {
+    assert.throws(() => validateServer(bad), (e: any) => e.status === 400, JSON.stringify(bad));
+  }
+});
+
+test("a connection's name: short for an own server, a skill for a registered tool; its Secret carries the username", () => {
+  assert.equal(validateConnectionName("jira-prod", true), "jira-prod");
+  assert.equal(validateConnectionName("github_remote", false), "github_remote");
+  for (const bad of ["", "Jira", "-x", "x-", "a_b", "x".repeat(24), 7]) {
+    assert.throws(() => validateConnectionName(bad, true), (e: any) => e.status === 400, String(bad));
+  }
+  assert.equal(connectionSecretName("vkumar4", "jira"), "vkumar4-jira");
+  assert.equal(connectionSecretName("vkumar4", "github_remote"), "vkumar4-github-remote");
 });
 
 test("connections need the caller's username, which keys their namespace", () => {

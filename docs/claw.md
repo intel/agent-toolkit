@@ -156,43 +156,61 @@ A `Tool` registers an MCP server for agents. It is cluster-scoped and created by
 |---|---|
 | `skill` | The `spec.skills` entry that wires the tool; the oldest `Tool` for a skill wins and later ones are `Conflicting` |
 | `aliasSkills` | More skills that wire it; an alias never shadows another tool's skill |
-| `url` | In-cluster Service URL (`*.svc` or `*.svc.cluster.local`); with `credential`, an `https://` URL on a public host name. Anything else is rejected |
+| `url` | In-cluster Service URL (`*.svc` or `*.svc.cluster.local`); with `credentials`, an `https://` URL on a public host name. Anything else is rejected |
 | `transport` | `sse` (default) or `streamable-http` |
 | `requiresIdentity` | Calls go through the agent's identity proxy with a token for audience `mcp-<skill>` |
 | `alwaysOn` | Wired into every agent, whatever its skills |
-| `credential` | A remote MCP server's token, sent as `Bearer <token>` in `header` (default `authorization`). Without `secretRef` each user saves their own on the console's **Connections** page; `help` is shown there |
+| `credentials` | The keys a remote MCP server needs (see below): each `key` (such as `GITHUB_TOKEN`) goes in a `header` (default `authorization`) as `Bearer <value>` (`style: bearer`, default) or as is (`style: header`). With `secretRef` all users share one admin Secret; without it each user saves their own on the console's **Connections** page. `help` is shown there |
+| `owner` | Set by the console API on a user's own server (a connection): only that user sees it and only their agents get it |
 
 Creating, changing or deleting a `Tool` re-wires running agents within seconds. A `Tool` with
 `requiresIdentity` receives agents' tokens, so only cluster administrators should create one.
 
-### Remote MCP servers and their tokens
+### Remote MCP servers and their keys
 
-A remote server, such as GitHub's, needs the user's token, which the agent must never hold:
+A remote server needs keys, such as a token, that the agent must never hold. On the console's
+**Connections** page a user manages them in two ways:
 
-```yaml
-apiVersion: intel-stack.io/v1alpha1
-kind: Tool
-metadata: {name: github-remote}
-spec:
-  skill: github-remote
-  url: https://api.githubcopilot.com/mcp/
-  transport: streamable-http
-  credential:
-    help: A fine-grained GitHub token for the repositories your agents may change.
-    # secretRef: {namespace: agent-operator-system, name: org-github, key: token}  # one token for all
-```
+- **Their own server.** Name (`jira`), `https://` URL, transport, and the keys it expects:
+  each key's name (`JIRA_TOKEN`), the header it goes in (default `Authorization`), whether it is
+  sent as `Bearer <value>` or as is, and its value. Saving makes a Tool `<username>-<name>` with
+  `owner: <username>`. It appears as a checkbox under **MCP server tools** for that user only;
+  deleting the connection deletes the Tool and takes it off their agents.
+- **Their keys for a platform tool.** An administrator registers the server once, naming the
+  keys; each user saves their values:
 
-- **Storing.** Each user saves the token once on **Connections**. The API stores it as a Secret
-  in the user's namespace (`user-<name>`, Secret `connection-<skill>`) and never
-  returns it.
-- **Using.** For each agent with the skill, the operator makes an OpenShell provider holding the
-  token, for that host only and only from the harness's binaries. The agent's config names a
-  placeholder (`Bearer ${MCP_<SKILL>_TOKEN}`). The supervisor puts the real token in requests to
-  that host, so the model, a shared user and the agent's files never see it.
-- **Changing.** Saving, replacing or removing a token re-applies it to the user's agents with the
-  skill; each restarts once. An agent whose user has no token yet runs without the tool, and the
-  operator logs it.
-- **Web allowlist.** A `webFetchAllowlist` entry covering the server's host (`githubcopilot.com`)
+  ```yaml
+  apiVersion: intel-stack.io/v1alpha1
+  kind: Tool
+  metadata: {name: github-remote}
+  spec:
+    skill: github-remote
+    url: https://api.githubcopilot.com/mcp/
+    transport: streamable-http
+    credentials:
+      keys:
+        - key: GITHUB_TOKEN              # header: authorization, style: bearer
+          description: A fine-grained GitHub token
+      help: A fine-grained GitHub token for the repositories your agents may change.
+      # secretRef: {namespace: agent-operator-system, name: org-github}  # one secret for all users
+  ```
+
+How it works:
+
+- **Storing.** Each connection is a Kubernetes Secret `<username>-<name>` in the user's
+  namespace (`user-<username>`), labelled `intel-stack.io/connection=<name>`. Key names are
+  listed; values are never returned, only replaced.
+- **Using.** For each such tool on an agent, the operator makes an OpenShell provider
+  `mcp-<tool>` holding the values, for that server's host only. The agent's config names
+  placeholders (`Bearer ${MCP_<TOOL>_<KEY>}`); the supervisor puts the real values into requests
+  to that host, so the model, a shared user and the agent's files never see them.
+- **Changing.** Saving or replacing values stamps the user's agents with the tool
+  (`intel-stack.io/connections-revision`); the operator re-applies them and each restarts once.
+  A tool without its keys is left out, and the operator logs it.
+- **Limits.** A user's own Tool must be HTTPS to a public host name (no IP, no in-cluster
+  address), and the CRD keeps it to its owner's Secret and without identity, always-on, alias or
+  role settings. The operator wires it only into its owner's agents.
+- **Web allowlist.** A `webFetchAllowlist` entry covering a server's host (`githubcopilot.com`)
   is skipped: OpenShell refuses a credential for a host that an uninspected rule also reaches.
 
 ---

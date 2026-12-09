@@ -28,3 +28,11 @@ test("asking for a restricted tool by its alias is refused, as is an alwaysOn to
   assert.doesNotThrow(() => assertSkillsEntitled(ctx(["agent-viewer"]), ["read_file"], [SANDBOX]));
   assert.deepEqual(filterToolsForCaller(ctx(["agent-viewer"]), [SANDBOX, MEMORY]).map((t) => t.skill), ["memory"]);
 });
+
+test("a user's own connection is a tool for them alone", () => {
+  const own = { skill: "alice-jira", owner: "alice" };
+  const me = ctx(), who = me.username;
+  assert.equal(toolDenial(me, { ...own, owner: who }), "");
+  assert.match(toolDenial(me, { ...own, owner: who + "x" }), /another user's connection/);
+  assert.throws(() => assertSkillsEntitled(me, ["alice-jira"], [{ ...own, owner: who + "x" }]), /another user's connection/);
+});

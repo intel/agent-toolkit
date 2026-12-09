@@ -587,7 +587,7 @@ function SkillsEditor({
                   <span>
                     {t.skill}
                     {t.alwaysOn ? " (always on)" : ""}
-                    {t.credential ? " (remote)" : ""}
+                    {t.owner ? " (your connection)" : t.credentials && !t.credentials.shared ? " (needs your keys)" : ""}
                   </span>
                 </CheckboxRow>
               ))}

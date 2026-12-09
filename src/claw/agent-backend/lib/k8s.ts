@@ -67,8 +67,10 @@ export interface ToolEntry {
   alwaysOn: boolean;
   allowedRoles: string[];
   description: string;
-  // A remote MCP server's token: each user's own (Connections page), or one for all (shared).
-  credential?: { shared: boolean; help: string };
+  // A remote MCP server's keys: each user's own connection, or one Secret shared by all.
+  credentials?: { shared: boolean; help: string; keys: { key: string; description: string }[] };
+  // The user whose own connection this Tool is; only they see it.
+  owner?: string;
 }
 
 const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x).map(String) : []);
@@ -85,9 +87,13 @@ export async function listRegisteredTools(): Promise<ToolEntry[]> {
       alwaysOn: !!t.spec.alwaysOn,
       allowedRoles: strings(t.spec.allowedRoles),
       description: typeof t.spec.description === "string" ? t.spec.description : "",
-      ...(t.spec.credential ? { credential: {
-        shared: !!t.spec.credential.secretRef,
-        help: typeof t.spec.credential.help === "string" ? t.spec.credential.help : "",
+      ...(typeof t.spec.owner === "string" && t.spec.owner ? { owner: t.spec.owner } : {}),
+      ...(t.spec.credentials ? { credentials: {
+        shared: !!t.spec.credentials.secretRef,
+        help: typeof t.spec.credentials.help === "string" ? t.spec.credentials.help : "",
+        keys: (Array.isArray(t.spec.credentials.keys) ? t.spec.credentials.keys : [])
+          .filter((k: any) => typeof k?.key === "string")
+          .map((k: any) => ({ key: k.key, description: typeof k.description === "string" ? k.description : "" })),
       } } : {}),
     }));
 }
@@ -539,96 +545,250 @@ export function provisioningSteps(agent: any): { phase: string; runtime: string;
   return { phase, runtime: harnessOf(agent?.spec), steps: [{ key: "agent", label: "Agent", state: "ok", detail: `${crNs}/${name}` }, ...steps] };
 }
 
-// ── Connections: a user's token for a remote Tool ─────────────────────────────
-// A Secret in the user's own namespace, labelled with the Tool's skill. The operator gives it to
-// each of their agents' OpenShell provider; the agent sees a placeholder only. Write-only here:
-// nothing returns a token.
-export const CREDENTIAL_FOR_LABEL = "intel-stack.io/credential-for";
+// ── Connections: a user's remote MCP servers and their keys ──────────────────
+// A connection is Secret <username>-<name> in the user's namespace, holding the keys a remote
+// server expects (GITHUB_TOKEN, JIRA_TOKEN, ...). Either it gives a registered Tool that needs
+// each user's keys (name = the Tool's skill) its values, or it is the user's own server: then
+// a Tool <username>-<name> owned by them is made too, which only they see and their agents get.
+// The operator gives the values to the agent's OpenShell provider; the agent sees placeholders.
+// Write-only: key names are listed, values never returned.
+export const CONNECTION_LABEL = "intel-stack.io/connection";
+const CONNECTION_TOOL_ANNOTATION = "intel-stack.io/connection-tool";
 export const CONNECTIONS_ANNOTATION = "intel-stack.io/connections-revision";
 const SAVED_AT_ANNOTATION = "intel-stack.io/saved-at";
-const TOKEN_RE = /^[\x21-\x7e]{1,4096}$/;
+const TOOL_SKILL_RE = /^[a-z0-9]([-a-z0-9_]{0,61}[a-z0-9])?$/;
+const OWN_NAME_RE = /^[a-z0-9]([-a-z0-9]{0,21}[a-z0-9])?$/;  // <username>-<name> stays a 63-char skill
+const KEY_RE = /^[A-Z][A-Z0-9_]{0,62}$/;
+const HEADER_RE = /^[A-Za-z0-9-]{1,64}$/;
+const VALUE_RE = /^[\x20-\x7e]{1,8192}$/;  // one header value: no line breaks or controls
+// HTTPS to a public host name: never an IP, never an in-cluster name.
+const REMOTE_URL_RE = /^https:\/\/(?=[^/:]*[a-z])([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(:[0-9]{1,5})?(\/[^\s]*)?$/;
+const MAX_KEYS = 8;
 
+export interface ConnectionKey { key: string; header: string; style: "bearer" | "header" }
+export interface ConnectionServer { url: string; transport: "sse" | "streamable-http"; keys: ConnectionKey[] }
 export interface ConnectionRow {
-  skill: string;
-  description: string;
-  help: string;
-  shared: boolean;    // the platform provides the token; nothing to save
-  connected: boolean;
-  updatedAt: string;  // when the current token was saved
+  name: string;
+  tool: string;                 // the skill agents select
+  server?: ConnectionServer;    // the user's own server; absent for a registered Tool's keys
+  keys: string[];
+  updatedAt: string;
+  usedBy: string[];             // the user's agents that have the tool
 }
 
-/** A token is one header value: printable ASCII, no spaces or line breaks (a newline would
- *  start another header). An optional "Bearer " prefix is dropped: the platform adds it. */
-export function validateConnectionToken(token: unknown): string {
-  if (typeof token !== "string") badRequest("token: required");
-  const t = (token as string).trim().replace(/^bearer\s+/i, "");
-  if (!TOKEN_RE.test(t)) badRequest("token: 1 to 4096 printable characters, no spaces or line breaks");
+/** The Secret behind connection `name`; a skill's '_' is not allowed in a Secret name. */
+export const connectionSecretName = (username: string, name: string) => `${username}-${name.replace(/_/g, "-")}`;
+const ownToolName = (username: string, name: string) => `${username}-${name}`;
+
+export function validateConnectionName(name: unknown, own: boolean): string {
+  if (typeof name !== "string" || !(own ? OWN_NAME_RE : TOOL_SKILL_RE).test(name)) {
+    badRequest(own ? "name: 1 to 23 lowercase letters, digits or '-', starting and ending with a letter or digit"
+                   : "name: a registered tool's skill");
+  }
+  return name as string;
+}
+
+/** The user's own server: an https:// URL on a public host, its transport, and 1 to 8 keys,
+ *  each in its own header. */
+export function validateServer(server: unknown): ConnectionServer {
+  const s = (server ?? {}) as any;
+  if (typeof s.url !== "string" || !REMOTE_URL_RE.test(s.url.trim()) || s.url.length > 253) {
+    badRequest("url: an https:// address on a public host name (no IP or in-cluster address)");
+  }
+  const transport = s.transport ?? "streamable-http";
+  if (transport !== "sse" && transport !== "streamable-http") badRequest("transport: sse or streamable-http");
+  if (!Array.isArray(s.keys) || !s.keys.length || s.keys.length > MAX_KEYS) badRequest(`keys: 1 to ${MAX_KEYS}`);
+  const keys: ConnectionKey[] = [];
+  for (const k of s.keys) {
+    const key = String(k?.key ?? ""), header = String(k?.header || "authorization").toLowerCase();
+    const style = k?.style ?? "bearer";
+    if (!KEY_RE.test(key)) badRequest(`key '${key}': upper-case letters, digits and '_', starting with a letter`);
+    if (!HEADER_RE.test(header)) badRequest(`key '${key}': header must be letters, digits and '-'`);
+    if (style !== "bearer" && style !== "header") badRequest(`key '${key}': style bearer or header`);
+    if (keys.some((x) => x.key === key)) badRequest(`key '${key}' is listed twice`);
+    if (keys.some((x) => x.header === header)) badRequest(`header '${header}' is used by two keys`);
+    keys.push({ key, header, style });
+  }
+  return { url: s.url.trim(), transport, keys };
+}
+
+/** {KEY: value} for exactly `keys` (all of them, unless `partial`). Values are trimmed and must be
+ *  one header line: printable ASCII, no line breaks (one would start another header). */
+export function validateConnectionValues(values: unknown, keys: string[], partial = false): Record<string, string> {
+  if (!values || typeof values !== "object" || Array.isArray(values)) badRequest("values: an object of KEY: value");
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(values as Record<string, unknown>)) {
+    if (!keys.includes(key)) badRequest(`key '${key}' is not one this server takes (${keys.join(", ")})`);
+    const v = typeof value === "string" ? value.trim() : "";
+    if (!VALUE_RE.test(v)) badRequest(`key '${key}': a value of 1 to 8192 printable characters, no line breaks`);
+    out[key] = v;
+  }
+  const missing = keys.filter((k) => !(k in out));
+  if (!Object.keys(out).length || (!partial && missing.length)) badRequest(`values: give ${missing.join(", ") || keys.join(", ")}`);
+  return out;
+}
+
+async function rawTools(): Promise<any[]> {
+  return ((await customObjects().listClusterCustomObject({ group: GROUP, version: VERSION, plural: "tools" })) as any)?.items ?? [];
+}
+
+/** The user's agents (in their namespace) that have `skill`. */
+async function agentsWithSkill(ns: string, skill?: string): Promise<{ name: string; skills: string[] }[]> {
+  const res: any = await customObjects().listNamespacedCustomObject({ group: GROUP, version: VERSION, namespace: ns, plural: PLURAL })
+    .catch((e: any) => { if (apiError(e).code === 404) return { items: [] }; throw e; });
+  return (res?.items ?? []).map((a: any) => ({ name: String(a.metadata.name), skills: strings(a.spec?.skills) }))
+    .filter((a: { skills: string[] }) => !skill || a.skills.includes(skill));
+}
+
+/** Agents re-read their connections (the operator's on-annotation handler). */
+async function stampAgents(ns: string, skill: string): Promise<number> {
+  const agents = await agentsWithSkill(ns, skill);
+  for (const a of agents) {
+    await customObjects().patchNamespacedCustomObject({
+      group: GROUP, version: VERSION, namespace: ns, plural: PLURAL, name: a.name,
+      body: { metadata: { annotations: { [CONNECTIONS_ANNOTATION]: new Date().toISOString() } } },
+    }, MERGE_PATCH);
+  }
+  return agents.length;
+}
+
+const notFound = (name: string): never => { throw Object.assign(new Error(`no connection '${name}'`), { status: 404 }); };
+
+export async function listConnections(username: string): Promise<ConnectionRow[]> {
+  const ns = ownerNamespace(username);
+  let items: k8s.V1Secret[] = [];
+  try {
+    items = (await coreApi().listNamespacedSecret({
+      namespace: ns, labelSelector: `app.kubernetes.io/managed-by=agent-backend,${CONNECTION_LABEL}`,
+    })).items;
+  } catch (e) {
+    const { code } = apiError(e);
+    if (code !== 404 && code !== 403) throw e; // no namespace yet, or its access not bound yet
+  }
+  if (!items.length) return [];
+  const [tools, agents] = await Promise.all([rawTools(), agentsWithSkill(ns)]);
+  return items.map((sec) => {
+    const name = sec.metadata?.labels?.[CONNECTION_LABEL] ?? "";
+    const tool = sec.metadata?.annotations?.[CONNECTION_TOOL_ANNOTATION] ?? name;
+    const own = tools.find((t) => t?.spec?.owner === username && t?.spec?.skill === tool)?.spec;
+    return {
+      name, tool,
+      ...(own ? { server: { url: own.url, transport: own.transport ?? "sse",
+        keys: (own.credentials?.keys ?? []).map((k: any) => ({ key: k.key, header: k.header ?? "authorization", style: k.style ?? "bearer" })) } } : {}),
+      keys: Object.keys(sec.data ?? {}).sort(),
+      updatedAt: sec.metadata?.annotations?.[SAVED_AT_ANNOTATION] ?? "",
+      usedBy: agents.filter((a) => a.skills.includes(tool)).map((a) => a.name),
+    };
+  }).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The registered Tool that takes each user's keys, for a connection named after its skill. */
+function toolTakingKeys(tools: any[], skill: string): any {
+  const t = tools.find((x) => x?.spec?.skill === skill && !x?.spec?.owner);
+  if (!t?.spec?.credentials || t.spec.credentials.secretRef) badRequest(`no registered tool '${skill}' takes your own keys`);
   return t;
 }
 
-async function connectionSecrets(ns: string, skill?: string): Promise<k8s.V1Secret[]> {
-  const selector = `app.kubernetes.io/managed-by=agent-backend,${CREDENTIAL_FOR_LABEL}${skill ? `=${skill}` : ""}`;
+/** Make a connection: the values for a registered Tool (`server` absent) or the user's own
+ *  server (a Tool <username>-<name> is made too). `allowed` says whether the caller may have
+ *  that registered Tool. */
+export async function createConnection(username: string, name: string, rawValues: unknown,
+                                       server: ConnectionServer | undefined, allowed: (skill: string) => boolean) {
+  const ns = await ensureOwnerNamespace(username);
+  const tools = await rawTools();
+  let skill = name, keys: string[];
+  if (server) {
+    skill = ownToolName(username, name);
+    if (tools.some((t) => t?.spec?.skill === name || t?.spec?.skill === skill || t?.metadata?.name === skill)) {
+      throw Object.assign(new Error(`'${name}' is already a tool's name; pick another`), { status: 409 });
+    }
+    keys = server.keys.map((k) => k.key);
+  } else {
+    const t = toolTakingKeys(tools, name);
+    if (!allowed(name)) throw Object.assign(new Error(`forbidden: you may not use tool '${name}'`), { status: 403 });
+    keys = (t.spec.credentials.keys ?? []).map((k: any) => String(k.key));
+  }
+  const values = validateConnectionValues(rawValues, keys);
+  const secret = connectionSecretName(username, name);
   try {
-    return (await coreApi().listNamespacedSecret({ namespace: ns, labelSelector: selector })).items;
+    await coreApi().createNamespacedSecret({
+      namespace: ns,
+      body: {
+        metadata: { name: secret, namespace: ns,
+                    labels: { [CONNECTION_LABEL]: name, "intel-stack.io/owner": username, ...MANAGED },
+                    annotations: { [SAVED_AT_ANNOTATION]: new Date().toISOString(), [CONNECTION_TOOL_ANNOTATION]: skill } },
+        type: "Opaque", stringData: values,
+      },
+    });
   } catch (e) {
-    const { code } = apiError(e);
-    if (code === 404 || code === 403) return []; // no namespace yet, or its access not bound yet
+    if (apiError(e).code === 409) throw Object.assign(new Error(`connection '${name}' already exists`), { status: 409 });
     throw e;
   }
-}
-
-export async function listConnections(username: string, tools: ToolEntry[]): Promise<ConnectionRow[]> {
-  const secrets = await connectionSecrets(ownerNamespace(username));
-  const newest: Record<string, string> = {};
-  for (const sec of secrets) {
-    const skill = sec.metadata?.labels?.[CREDENTIAL_FOR_LABEL] ?? "";
-    const at = sec.metadata?.annotations?.[SAVED_AT_ANNOTATION] ?? "";
-    if (skill && (!newest[skill] || at > newest[skill])) newest[skill] = at;
+  if (server) {
+    try {
+      await customObjects().createClusterCustomObject({ group: GROUP, version: VERSION, plural: "tools", body: {
+        apiVersion: `${GROUP}/${VERSION}`, kind: "Tool",
+        metadata: { name: skill, labels: { "intel-stack.io/owner": username, ...MANAGED } },
+        spec: { skill, url: server.url, transport: server.transport, owner: username,
+                description: `${username}'s connection ${name} (${new URL(server.url).hostname})`,
+                credentials: { keys: server.keys, secretRef: { namespace: ns, name: secret } } },
+      } });
+    } catch (e) {
+      await coreApi().deleteNamespacedSecret({ name: secret, namespace: ns }).catch(() => undefined);
+      throw e;
+    }
   }
-  return tools.filter((t) => t.credential).map((t) => ({
-    skill: t.skill, description: t.description, help: t.credential!.help, shared: t.credential!.shared,
-    connected: t.credential!.shared || t.skill in newest, updatedAt: newest[t.skill] ?? "",
-  }));
+  return { tool: skill, agentsUpdated: await stampAgents(ns, skill) };
 }
 
-/** Stamp the user's agents that use `tool`, so the operator re-reads its token. */
-async function touchAgentsUsing(ns: string, tool: ToolEntry): Promise<number> {
-  const res: any = await customObjects().listNamespacedCustomObject({ group: GROUP, version: VERSION, namespace: ns, plural: PLURAL });
-  const skills = [tool.skill, ...tool.aliasSkills];
-  let touched = 0;
-  for (const a of res?.items ?? []) {
-    if (!tool.alwaysOn && !(a?.spec?.skills ?? []).some((s: string) => skills.includes(s))) continue;
-    await customObjects().patchNamespacedCustomObject({
-      group: GROUP, version: VERSION, namespace: ns, plural: PLURAL, name: a.metadata.name,
-      body: { metadata: { annotations: { [CONNECTIONS_ANNOTATION]: new Date().toISOString() } } },
-    }, MERGE_PATCH);
-    touched++;
-  }
-  return touched;
-}
-
-// Fixed name: the operator reads it with `get` only, and holds no Secret `list`.
-export const connectionSecretName = (skill: string) => `connection-${skill.replace(/_/g, "-")}`;
-
-export async function saveConnection(username: string, tool: ToolEntry, token: string): Promise<{ agentsUpdated: number }> {
-  const ns = await ensureOwnerNamespace(username);
-  const name = connectionSecretName(tool.skill);
-  const body = { metadata: { name, namespace: ns, labels: { [CREDENTIAL_FOR_LABEL]: tool.skill, ...MANAGED },
-                             annotations: { [SAVED_AT_ANNOTATION]: new Date().toISOString() } },
-                 type: "Opaque", stringData: { token } };
-  try {
-    await coreApi().createNamespacedSecret({ namespace: ns, body });
-  } catch (e) {
-    if (apiError(e).code !== 409) throw e;
-    await coreApi().replaceNamespacedSecret({ name, namespace: ns, body }); // a new token, in place
-  }
-  return { agentsUpdated: await touchAgentsUsing(ns, tool) };
-}
-
-export async function removeConnection(username: string, tool: ToolEntry): Promise<{ agentsUpdated: number }> {
+/** Replace some or all values; agents with the tool re-read them. */
+export async function updateConnection(username: string, name: string, rawValues: unknown) {
   const ns = ownerNamespace(username);
-  await coreApi().deleteNamespacedSecret({ name: connectionSecretName(tool.skill), namespace: ns }).catch((e) => {
+  const secret = connectionSecretName(username, name);
+  const sec = await coreApi().readNamespacedSecret({ name: secret, namespace: ns }).catch((e) => {
+    if (apiError(e).code === 404) notFound(name);
+    throw e;
+  });
+  if (sec.metadata?.labels?.[CONNECTION_LABEL] !== name) notFound(name);
+  const skill = sec.metadata?.annotations?.[CONNECTION_TOOL_ANNOTATION] ?? name;
+  const tools = await rawTools();
+  const t = tools.find((x) => x?.spec?.skill === skill && (!x?.spec?.owner || x.spec.owner === username));
+  const keys: string[] = (t?.spec?.credentials?.keys ?? []).map((k: any) => String(k.key));
+  const values = validateConnectionValues(rawValues, keys.length ? keys : Object.keys(sec.data ?? {}), true);
+  await coreApi().patchNamespacedSecret({
+    name: secret, namespace: ns,
+    body: { metadata: { annotations: { [SAVED_AT_ANNOTATION]: new Date().toISOString() } }, stringData: values },
+  }, MERGE_PATCH);
+  return { tool: skill, agentsUpdated: await stampAgents(ns, skill) };
+}
+
+/** Remove a connection. An own server's Tool goes too, and its skill leaves the user's agents;
+ *  a registered Tool stays selected on them but is left out until a new connection. */
+export async function deleteConnection(username: string, name: string) {
+  const ns = ownerNamespace(username);
+  const secret = connectionSecretName(username, name);
+  const sec = await coreApi().readNamespacedSecret({ name: secret, namespace: ns }).catch((e) => {
+    if (apiError(e).code === 404) notFound(name);
+    throw e;
+  });
+  if (sec.metadata?.labels?.[CONNECTION_LABEL] !== name) notFound(name);
+  const skill = sec.metadata?.annotations?.[CONNECTION_TOOL_ANNOTATION] ?? name;
+  const own = skill !== name;
+  let agentsUpdated = 0;
+  if (own) {
+    for (const a of await agentsWithSkill(ns, skill)) {
+      await customObjects().patchNamespacedCustomObject({
+        group: GROUP, version: VERSION, namespace: ns, plural: PLURAL, name: a.name,
+        body: { spec: { skills: a.skills.filter((s) => s !== skill) } },
+      }, MERGE_PATCH);
+      agentsUpdated++;
+    }
+    await customObjects().deleteClusterCustomObject({ group: GROUP, version: VERSION, plural: "tools", name: skill })
+      .catch((e: any) => { if (apiError(e).code !== 404) throw e; });
+  }
+  await coreApi().deleteNamespacedSecret({ name: secret, namespace: ns }).catch((e) => {
     if (apiError(e).code !== 404) throw e;
   });
-  return { agentsUpdated: await touchAgentsUsing(ns, tool).catch(() => 0) };
+  if (!own) agentsUpdated = await stampAgents(ns, skill);
+  return { tool: skill, agentsUpdated };
 }
