@@ -629,10 +629,28 @@ class OpenShellAdapter:
             self._rpc("DeleteProvider", pb.DeleteProviderRequest(
                 workspace_scope=self._scope(ctx), name=p.metadata.name, allow_missing=True))
 
+    def _delete_tool_profiles(self, ctx):
+        """The tools' provider profiles: a profile left in a workspace keeps it from being deleted
+        ("still contains resources: provider profile"), so an agent made again under the same name
+        never starts."""
+        pb, _ = self._pb()
+        token = ""
+        while True:
+            res = self.client._stub.ListProviderProfiles(pb.ListProviderProfilesRequest(
+                workspace_scope=self._scope(ctx), page_size=100, page_token=token), timeout=30)
+            for p in getattr(res, "profiles", []) or []:
+                if p.id.startswith(TOOL_PROFILE_PREFIX):
+                    self._rpc("DeleteProviderProfile", pb.DeleteProviderProfileRequest(
+                        workspace_scope=self._scope(ctx), id=p.id, allow_missing=True))
+            token = getattr(res, "next_page_token", "")
+            if not token:
+                return
+
     def _workspace_cleanup(self, ctx):
         pb, _ = self._pb()
         return (
             ("tool providers", lambda: self._delete_tool_providers(ctx)),
+            ("tool provider profiles", lambda: self._delete_tool_profiles(ctx)),
             ("provider", lambda: self._rpc("DeleteProvider", pb.DeleteProviderRequest(
                 workspace_scope=self._scope(ctx), name=self.os_cfg["providerName"], allow_missing=True))),
             ("workspace", lambda: self._workspaces().delete(ctx.namespace, allow_missing=True)),

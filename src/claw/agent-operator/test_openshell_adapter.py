@@ -117,6 +117,11 @@ class _Stub:
             if method == "ImportProviderProfiles":
                 for item in request.profiles:
                     self.profiles[item.profile.id] = item.profile
+            if method == "ListProviderProfiles":
+                return types.SimpleNamespace(profiles=[types.SimpleNamespace(id=i) for i in self.profiles],
+                                             next_page_token="")
+            if method == "DeleteProviderProfile":
+                self.profiles.pop(request.id, None)
             if method == "GetProvider" and not self.provider_exists:
                 raise _Status("NOT_FOUND")
             if method == "GetWorkspace":
@@ -453,6 +458,24 @@ class AgentKeyTest(unittest.TestCase):
         self.assertIn("DeleteProvider", [m for m, _ in client._stub.calls])
         self.assertTrue(getattr(ws, "deleted", False))
         self.assertEqual(client.created, [])
+
+    def test_a_tool_s_provider_profile_left_in_the_workspace_is_deleted(self):
+        # Left by an earlier agent of the same name, it held the workspace ("still contains
+        # resources: provider profile") and the new agent never started.
+        ws = _Workspaces(exists=True)
+        client = _Client()
+        client._stub = _Stub(workspace_phase=oa_pb().WORKSPACE_PHASE_TERMINATING)
+        client._stub.profiles = {oa.TOOL_PROFILE_PREFIX + "vkumar4-github-pat": object(), "someone-else": object()}
+        a, client, *_ = _adapter(client=client, workspaces=ws)
+        with self.assertRaisesRegex(RuntimeError, "still being deleted"):
+            a.create(_ctx())
+        self.assertEqual(list(client._stub.profiles), ["someone-else"])
+
+    def test_delete_removes_the_tools_provider_profiles(self):
+        a, client, *_ = _adapter()
+        client._stub.profiles = {oa.TOOL_PROFILE_PREFIX + "vkumar4-jira": object()}
+        a.delete(_ctx())
+        self.assertEqual(client._stub.profiles, {})
 
 
 class ModelGatewayTest(unittest.TestCase):
