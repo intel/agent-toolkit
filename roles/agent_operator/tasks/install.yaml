@@ -91,6 +91,7 @@
         dashboardSession: "{{ claw_dashboard_session }}"
         credentialsSecret: "{{ claw_keycloak_credentials_secret }}"
       agents:
+        timeoutSeconds: "{{ agent_operator_agent_timeout_seconds }}"
         model:
           id: "{{ claw_model_id }}"
           baseUrl: "{{ claw_model_base_url }}"

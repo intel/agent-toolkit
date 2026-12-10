@@ -99,3 +99,7 @@ claw_openshell_agent_tpm_limit: 0
 claw_openshell_agent_rpm_limit: 0
 claw_openshell_user_tpm_limit: 0
 claw_openshell_user_rpm_limit: 0
+
+# How long one agent turn may run (OpenClaw agents.defaults.timeoutSeconds). Long coding
+# tasks (clone, fix, test, push) need more than the default 15 minutes.
+agent_operator_agent_timeout_seconds: 900
