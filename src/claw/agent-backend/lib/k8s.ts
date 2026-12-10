@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Kubernetes access: create, patch, delete and read Agent, AgentGrant and Tool resources. The agent
 // operator does all reconciliation; authorization is decided by the routes (authz.ts), not here.
+import { probeMcp, type ProbeResult } from "./probe.js";
 import * as k8s from "@kubernetes/client-node";
 import { ownerNamespace } from "./identity.js";
 import { expandCaps } from "./capabilities.js";
@@ -828,4 +829,32 @@ export async function deleteConnection(username: string, name: string) {
   });
   if (!own) agentsUpdated = await stampAgents(ns, skill);
   return { tool: skill, agentsUpdated };
+}
+
+/** Is the connection's server working with its keys right now? Reads the values only to send them
+ *  to that server (see probe.ts); returns no value. */
+export async function checkConnection(username: string, name: string,
+                                      allowed: (skill: string) => boolean): Promise<ProbeResult & { tool: string }> {
+  const ns = ownerNamespace(username);
+  const sec = await coreApi().readNamespacedSecret({ name: connectionSecretName(username, name), namespace: ns }).catch((e) => {
+    if (apiError(e).code === 404) notFound(name);
+    throw e;
+  });
+  if (sec.metadata?.labels?.[CONNECTION_LABEL] !== name) notFound(name);
+  const skill = sec.metadata?.annotations?.[CONNECTION_TOOL_ANNOTATION] ?? name;
+  const now = new Date().toISOString();
+  const t = (await rawTools()).find((x) => x?.spec?.skill === skill && (!x?.spec?.owner || x.spec.owner === username));
+  if (!t) return { tool: skill, state: "error", detail: "Its tool is gone: delete this connection.", checkedAt: now };
+  if (!t.spec.owner && !allowed(skill)) throw Object.assign(new Error(`forbidden: you may not use tool '${skill}'`), { status: 403 });
+  if (t.status?.phase && t.status.phase !== "Registered") {
+    return { tool: skill, state: "error", detail: `The platform refused this server's settings (${t.status.phase}).`, checkedAt: now };
+  }
+  const headers: Record<string, string> = {};
+  for (const k of t.spec.credentials?.keys ?? []) {
+    const raw = sec.data?.[k.key];
+    const value = raw ? Buffer.from(raw, "base64").toString("utf8").trim() : "";
+    if (!value) return { tool: skill, state: "error", detail: `The key ${k.key} has no value: add it.`, checkedAt: now };
+    headers[String(k.header || "authorization").toLowerCase()] = (k.style ?? "bearer") === "bearer" ? `Bearer ${value}` : value;
+  }
+  return { tool: skill, ...(await probeMcp(String(t.spec.url), String(t.spec.transport ?? "sse"), headers)) };
 }

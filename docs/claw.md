@@ -207,6 +207,14 @@ How it works:
   to that host, so the model, a shared user and the agent's files never see them.
 - **Changing.** Saving or replacing values stamps the user's agents with the tool
   (`intel-stack.io/connections-revision`); the operator re-applies them and each restarts once.
+- **Checking.** Each connection shows a status with a refresh button. The backend sends one MCP
+  `initialize` with the saved keys (for SSE, it opens the stream) and shows the answer:
+  **Working** (with the server's name and version), **Key rejected** (HTTP 401/403: expired,
+  revoked, wrong or missing a permission), **Can't reach** (DNS, TLS, connect or 8 s timeout),
+  **Not an MCP server**, **Blocked**, or **Not working** (any other HTTP or MCP error). Results are
+  kept a minute; the button re-checks (at most every 5 s). The check goes only to public addresses,
+  pinned to the address it checked, without following redirects, reading at most 64 KB; key values
+  stay in the request headers and are never logged or returned.
   A tool without its keys is left out, and the operator logs it.
 - **Limits.** A user's own Tool must be HTTPS to a public host name (no IP, no in-cluster
   address, no `${...}` in the URL), and the CRD keeps it to its owner's Secret and without

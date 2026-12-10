@@ -24,7 +24,7 @@ import {
   updateAgentModel, updateAgentGithubToken, getAgentProvisioning, listGrantsForAgent, createGrant, revokeGrant,
   listRegisteredTools, resourceVersionOf, HARNESSES, type ModelFields,
   validateUsername, listConnections, createConnection, updateConnection, deleteConnection,
-  validateConnectionName, validateServer,
+  validateConnectionName, validateServer, checkConnection,
 } from "./lib/k8s.js";
 import { sanitizeWorkspace, normalizeWebFetchAllowlist } from "./lib/workspace.js";
 import { listGateways } from "./lib/models.js";
@@ -186,6 +186,13 @@ app.get("/api/tools", requireRole(ROLE_VIEWER), requireScope(SCOPE_READ), handle
 // ── Connections: the caller's remote MCP servers and their keys ──────────────
 // Write-only: Secret <username>-<name> in the caller's namespace; key names are listed, values
 // never returned. An own server also gets a Tool <username>-<name> only the caller sees.
+// Is it working? A check sends the user's keys to their server, so results are kept a minute and a
+// forced re-check waits a few seconds: a page full of connections must not hammer anyone.
+const CHECK_TTL_MS = 60_000, CHECK_COOLDOWN_MS = 5_000;
+const checks = new Map<string, { at: number; result: unknown }>();
+// Saving or deleting forgets the last check: the next one uses the new keys.
+const forgetCheck = (username: string, name: string) => checks.delete(`${username}/${name}`);
+
 app.get("/api/connections", requireRole(ROLE_VIEWER), requireScope(SCOPE_READ), handled(async (req, res) => {
   const ctx = requireCtx(req);
   res.json({ connections: await listConnections(validateUsername(ctx.username)) });
@@ -198,7 +205,9 @@ app.post("/api/connections", requireRole(ROLE_EDITOR), requireScope(SCOPE_WRITE)
   const name = validateConnectionName(req.body?.name, !!server);
   const tools = filterToolsForCaller(ctx, await entitledTools("connection.create"));
   const allowed = (skill: string) => tools.some((t) => t.skill === skill);
-  res.status(201).json({ ok: true, ...(await createConnection(validateUsername(ctx.username), name, req.body?.values, server, allowed)) });
+  const result = await createConnection(validateUsername(ctx.username), name, req.body?.values, server, allowed);
+  forgetCheck(ctx.username, name);
+  res.status(201).json({ ok: true, ...result });
 }));
 
 app.patch("/api/connections/:name", requireRole(ROLE_EDITOR), requireScope(SCOPE_WRITE), audited("connection.update", "connection", (req) => String(req.params.name), async (req, res) => {
@@ -207,14 +216,34 @@ app.patch("/api/connections/:name", requireRole(ROLE_EDITOR), requireScope(SCOPE
   const name = validateConnectionName(req.params.name, false);
   const tools = filterToolsForCaller(ctx, await entitledTools("connection.update"));
   const allowed = (skill: string) => tools.some((t) => t.skill === skill);
-  res.json({ ok: true, ...(await updateConnection(validateUsername(ctx.username), name, req.body?.values, allowed)) });
+  const result = await updateConnection(validateUsername(ctx.username), name, req.body?.values, allowed);
+  forgetCheck(ctx.username, name);
+  res.json({ ok: true, ...result });
+}));
+
+app.post("/api/connections/:name/check", requireRole(ROLE_VIEWER), requireScope(SCOPE_READ), handled(async (req, res) => {
+  const ctx = requireCtx(req);
+  const name = validateConnectionName(req.params.name, false);
+  const username = validateUsername(ctx.username);
+  const key = `${username}/${name}`, now = Date.now(), seen = checks.get(key);
+  if (seen && now - seen.at < (req.body?.force === true ? CHECK_COOLDOWN_MS : CHECK_TTL_MS)) {
+    res.json({ ...(seen.result as object), cached: true });
+    return;
+  }
+  const tools = filterToolsForCaller(ctx, await entitledTools("connection.check"));
+  const result = await checkConnection(username, name, (skill) => tools.some((t) => t.skill === skill));
+  if (checks.size > 5000) checks.clear();
+  checks.set(key, { at: now, result });
+  res.json(result);
 }));
 
 app.delete("/api/connections/:name", requireRole(ROLE_EDITOR), requireScope(SCOPE_WRITE), audited("connection.delete", "connection", (req) => String(req.params.name), async (req, res) => {
   const ctx = requireCtx(req);
   req.decision = { decidedBy: "role" };
   const name = validateConnectionName(req.params.name, false);
-  res.json({ ok: true, ...(await deleteConnection(validateUsername(ctx.username), name)) });
+  const result = await deleteConnection(validateUsername(ctx.username), name);
+  forgetCheck(ctx.username, name);
+  res.json({ ok: true, ...result });
 }));
 
 // The model gateways agents may use and their chat models, for the console's pickers.

@@ -27,6 +27,7 @@ const MATRIX: Record<string, [string, string, RegExp, boolean]> = {
   "GET /api/connections": ["ROLE_VIEWER", "SCOPE_READ", /listConnections\(validateUsername\(ctx\.username\)\)/, false],
   "POST /api/connections": ["ROLE_EDITOR", "SCOPE_WRITE", /filterToolsForCaller[\s\S]*createConnection\(validateUsername\(ctx\.username\)/, true],
   "PATCH /api/connections/:name": ["ROLE_EDITOR", "SCOPE_WRITE", /filterToolsForCaller[\s\S]*updateConnection\(validateUsername\(ctx\.username\)/, true],
+  "POST /api/connections/:name/check": ["ROLE_VIEWER", "SCOPE_READ", /filterToolsForCaller[\s\S]*checkConnection\(username/, false],
   "DELETE /api/connections/:name": ["ROLE_EDITOR", "SCOPE_WRITE", /deleteConnection\(validateUsername\(ctx\.username\)/, true],
 };
 

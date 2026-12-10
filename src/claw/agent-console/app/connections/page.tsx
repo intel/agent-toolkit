@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
-import { useState } from "react";
-import { AlertTriangle, CheckCircle2, KeyRound, Plug } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AlertTriangle, CheckCircle2, KeyRound, Plug, RefreshCw, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -58,6 +58,60 @@ function filled(values: Record<string, string>) {
   return Object.fromEntries(Object.entries(values).filter(([, v]) => v.trim()));
 }
 
+// POST /api/connections/:name/check: is the server working with the saved keys?
+interface Check {
+  state: "ok" | "auth" | "unreachable" | "blocked" | "not-mcp" | "error";
+  detail: string;
+  httpStatus?: number;
+  server?: { name: string; version: string };
+  latencyMs?: number;
+  checkedAt: string;
+}
+const CHECK_LABEL: Record<Check["state"], string> = {
+  ok: "Working", auth: "Key rejected", unreachable: "Can't reach", blocked: "Blocked",
+  "not-mcp": "Not an MCP server", error: "Not working",
+};
+
+/** A status badge and a re-check button. Checks once when shown (the API keeps a result a
+ *  minute), and again on click. `version` changes after a save, so new keys are re-checked. */
+function ConnectionStatus({ name, version }: { name: string; version: string }) {
+  const [check, setCheck] = useState<Check | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const run = useCallback(async (force: boolean) => {
+    setBusy(true); setErr("");
+    try { setCheck(await call("POST", `/api/connections/${encodeURIComponent(name)}/check`, { force })); }
+    catch (e: any) { setErr(String(e?.message ?? e)); }
+    finally { setBusy(false); }
+  }, [name]);
+  // First show: a recent result will do. After a save (`version` changes): check the new keys now.
+  const shown = useRef("");
+  useEffect(() => {
+    run(shown.current !== "" && shown.current !== version);
+    shown.current = version || "-";
+  }, [run, version]);
+
+  const ok = check?.state === "ok";
+  const tone = !check ? "text-muted-foreground" : ok ? "text-success" : check.state === "not-mcp" ? "text-warning" : "text-destructive";
+  const when = check ? new Date(check.checkedAt).toLocaleTimeString() : "";
+  const tip = check
+    ? `${check.detail}${check.httpStatus ? ` (HTTP ${check.httpStatus})` : ""}${check.latencyMs != null ? ` · ${check.latencyMs} ms` : ""} · checked ${when}`
+    : err || "Checking…";
+  return (
+    <span className={`inline-flex items-center gap-1 text-xs ${tone}`} title={tip}>
+      {busy && !check ? null : ok ? <CheckCircle2 size={13} /> : check ? <XCircle size={13} /> : <AlertTriangle size={13} />}
+      <span>{busy && !check ? "Checking…" : check ? CHECK_LABEL[check.state] : err ? "Check failed" : ""}</span>
+      {ok && check?.server?.name && <span className="text-muted-foreground">· {check.server.name}{check.server.version ? ` ${check.server.version}` : ""}</span>}
+      {check && !ok && <span className="text-muted-foreground">· {check.detail}</span>}
+      {!check && err && <span className="text-muted-foreground">· {err}</span>}
+      <button type="button" onClick={() => run(true)} disabled={busy} aria-label={`Check ${name} again`}
+        title="Check again" className="ml-0.5 rounded p-0.5 text-muted-foreground hover:text-foreground disabled:opacity-40">
+        <RefreshCw size={12} className={busy ? "animate-spin" : ""} />
+      </button>
+    </span>
+  );
+}
+
 function UsedBy({ c }: { c?: Connection }) {
   if (!c) return null;
   return (
@@ -98,6 +152,7 @@ function ToolKeys({ t, c, onChanged }: { t: RegisteredTool; c?: Connection; onCh
         <span className="text-sm font-medium">{t.skill}</span>
         {t.description && <InfoTip>{t.description}</InfoTip>}
         {c ? <Badge variant="success">connected</Badge> : <Badge variant="warning">not connected</Badge>}
+        {c && <ConnectionStatus name={c.name} version={c.updatedAt} />}
       </div>
       {t.credentials?.help && <p className="text-xs text-muted-foreground">{t.credentials.help}</p>}
       <ValueInputs keys={keys} values={values} setValues={setValues} replacing={!!c} />
@@ -137,6 +192,7 @@ function OwnServer({ c, onChanged }: { c: Connection; onChanged: (m: string) => 
       <div className="flex flex-wrap items-center gap-2">
         <Plug size={14} className="text-muted-foreground" />
         <span className="text-sm font-medium">{c.name}</span>
+        <ConnectionStatus name={c.name} version={c.updatedAt} />
         <span className="text-xs text-muted-foreground">{s.url} · {s.transport}</span>
         <div className="ml-auto flex gap-2">
           <Button size="sm" variant="outline" disabled={busy} onClick={() => setEditing(!editing)}>
