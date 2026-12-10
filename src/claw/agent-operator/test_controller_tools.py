@@ -63,40 +63,47 @@ class ResolveTest(unittest.TestCase):
     def test_a_user_s_own_tool_is_theirs_only_and_has_no_privileges(self):
         own = {"keys": [{"key": "JIRA_TOKEN"}], "secretRef": {"namespace": "user-vkumar4", "name": "vkumar4-jira"}}
         url = "https://jira.example.com/mcp"
-        table, phases = C._resolve_tools([_tool("t", "u-vkumar4-jira", url=url, owner="vkumar4", credentials=own)])
-        self.assertEqual((phases, table["u-vkumar4-jira"]["owner"]), ({"t": "Registered"}, "vkumar4"))
+        table, phases = C._resolve_tools([_tool("t", "vkumar4-jira", url=url, owner="vkumar4", credentials=own)])
+        self.assertEqual((phases, table["vkumar4-jira"]["owner"]), ({"t": "Registered"}, "vkumar4"))
         for skill, extra in (
-                ("vkumar4-jira", {"credentials": own}),                                    # not in the users' prefix
-                ("u-other-jira", {"credentials": own}),                                    # not named after its Secret
-                ("u-vkumar4-jira", {"credentials": {**own, "secretRef": {"namespace": "user-other",
+                ("u-vkumar4-jira", {"credentials": own}),                                  # not its Secret's name (the old u- form)
+                ("other-jira", {"credentials": own}),                                      # not named after its Secret
+                ("vkumar4-jira", {"credentials": {**own, "secretRef": {"namespace": "user-other",
                                                                          "name": "vkumar4-jira"}}}),  # someone else's keys
-                ("u-vkumar4-jira", {"credentials": {**own, "secretRef": {"namespace": "user-vkumar4",
+                ("vkumar4-jira", {"credentials": {**own, "secretRef": {"namespace": "user-vkumar4",
                                                                          "name": "other-jira"}}}),    # another user's Secret name
-                ("u-vkumar4-jira", {"credentials": {"keys": own["keys"]}}),                  # no secretRef
-                ("u-vkumar4-jira", {"credentials": own, "alwaysOn": True}),
-                ("u-vkumar4-jira", {"credentials": own, "url": "https://mcp.default.svc/mcp"}),  # in-cluster
-                ("u-vkumar4-jira", {"credentials": own, "aliasSkills": ["github"]})):
+                ("vkumar4-jira", {"credentials": {"keys": own["keys"]}}),                  # no secretRef
+                ("vkumar4-jira", {"credentials": own, "alwaysOn": True}),
+                ("vkumar4-jira", {"credentials": own, "url": "https://mcp.default.svc/mcp"}),  # in-cluster
+                ("vkumar4-jira", {"credentials": own, "aliasSkills": ["github"]})):
             table, phases = C._resolve_tools([_tool("t", skill, owner="vkumar4", **{"url": url, **extra})])
             self.assertEqual(phases, {"t": "Rejected"}, (skill, extra))
 
-    def test_an_administrator_s_tool_cannot_use_the_users_prefix(self):
-        for skill, extra in (("u-alice-jira", {}), ("jira", {"aliasSkills": ["u-alice-jira"]})):
-            _, phases = C._resolve_tools([_tool("t", skill, **extra)])
-            self.assertEqual(phases, {"t": "Rejected"}, (skill, extra))
+    def test_an_administrator_s_tool_wins_a_name_it_shares_with_a_user_s(self):
+        own = {"keys": [{"key": "T"}], "secretRef": {"namespace": "user-alice", "name": "alice-jira"}}
+        user = {**_tool("mine", "alice-jira", url="https://jira.example.com/mcp", owner="alice", credentials=own),
+                "metadata": {"name": "mine", "creationTimestamp": "2026-01-01T00:00:00Z"}}
+        for admin in (_tool("theirs", "alice-jira"), _tool("theirs", "jira", aliasSkills=["alice-jira"])):
+            admin = {**admin, "metadata": {"name": "theirs", "creationTimestamp": "2026-06-01T00:00:00Z"}}  # newer
+            table, phases = C._resolve_tools([user, admin])
+            self.assertEqual(phases, {"mine": "Conflicting", "theirs": "Registered"}, admin["spec"])
+            self.assertNotIn("owner", table.get("alice-jira", {}))
+        _, phases = C._resolve_tools([user])
+        self.assertEqual(phases, {"mine": "Registered"})
 
 
 class ToolEventTest(unittest.TestCase):
     """A Tool change re-wires only the agents whose tools it changes."""
 
     def test_only_agents_with_a_changed_tool_are_re_wired(self):
-        alice = {"owner": {"username": "alice"}, "skills": ["u-alice-jira"]}
+        alice = {"owner": {"username": "alice"}, "skills": ["alice-jira"]}
         bob = {"owner": {"username": "bob"}, "skills": ["shell"]}
         everyone = {"owner": {"username": "carol"}, "skills": ["memory"]}
         before = {"memory": {"url": URL, "alwaysOn": True, "aliases": []}}
-        after = {**before, "u-alice-jira": {"url": "https://jira.example.com/mcp", "owner": "alice", "aliases": []}}
+        after = {**before, "alice-jira": {"url": "https://jira.example.com/mcp", "owner": "alice", "aliases": []}}
         self.assertNotEqual(C._agent_tools(alice, before), C._agent_tools(alice, after))
         self.assertEqual(C._agent_tools(bob, before), C._agent_tools(bob, after))
         self.assertEqual(C._agent_tools(everyone, before), C._agent_tools(everyone, after))
         # Another user listing alice's tool gets nothing from it.
-        self.assertEqual(C._agent_tools({"owner": {"username": "bob"}, "skills": ["u-alice-jira"]}, after),
+        self.assertEqual(C._agent_tools({"owner": {"username": "bob"}, "skills": ["alice-jira"]}, after),
                          {"memory": before["memory"]})

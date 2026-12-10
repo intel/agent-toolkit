@@ -17,9 +17,9 @@ export interface RegisteredTool {
   owner?: string;
 }
 
-/** The name a user sees: their own connection without its "u-<username>-" prefix. */
+/** The name a user sees: their own connection without its "<username>-" prefix. */
 export function toolLabel(t: RegisteredTool): string {
-  const prefix = `u-${t.owner}-`;
+  const prefix = `${t.owner}-`;
   return t.owner && t.skill.startsWith(prefix) ? t.skill.slice(prefix.length) : t.skill;
 }
 

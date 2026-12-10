@@ -112,7 +112,7 @@ test("a connection's name: short for an own server, a skill for a registered too
   }
   assert.equal(connectionSecretName("vkumar4", "jira"), "vkumar4-jira");
   assert.equal(connectionSecretName("vkumar4", "github_remote"), "vkumar4-github-remote");
-  assert.equal(ownToolName("vkumar4", "jira"), "u-vkumar4-jira"); // u- is reserved for users (CRD)
+  assert.equal(ownToolName("vkumar4", "jira"), "vkumar4-jira"); // = its Secret's name (CRD)
 });
 
 test("connections need the caller's username, which keys their namespace", () => {

@@ -1012,7 +1012,7 @@ REMOTE = {"github-remote": {"url": "https://api.githubcopilot.com/mcp/", "transp
                                                       "style": "bearer"}], "secretRef": None}}}
 PAT = "ghp_" + "x" * 36
 VALUES = {"github-remote": {"GITHUB_TOKEN": PAT}}
-OWN = {"u-vkumar4-jira": {"url": "https://jira.example.com/mcp", "transport": "streamable-http",
+OWN = {"vkumar4-jira": {"url": "https://jira.example.com/mcp", "transport": "streamable-http",
                          "requiresIdentity": False, "alwaysOn": False, "aliases": [], "owner": "vkumar4",
                          "credentials": {"keys": [{"key": "JIRA_TOKEN", "header": "authorization", "style": "bearer"},
                                                   {"key": "JIRA_TENANT", "header": "x-tenant", "style": "header"}],
@@ -1038,20 +1038,20 @@ class RemoteToolTest(unittest.TestCase):
         self.assertNotIn("github-remote", servers)
 
     def test_a_connection_s_tool_gets_each_key_in_its_header(self):
-        a, *_ = _adapter(tools=OWN, secrets={"u-vkumar4-jira": {"JIRA_TOKEN": "t0k", "JIRA_TENANT": "acme"}})
-        ctx = _ctx(skills=("u-vkumar4-jira",))
+        a, *_ = _adapter(tools=OWN, secrets={"vkumar4-jira": {"JIRA_TOKEN": "t0k", "JIRA_TENANT": "acme"}})
+        ctx = _ctx(skills=("vkumar4-jira",))
         servers, _ = a._mcp_wiring(ctx)
-        self.assertEqual(servers["u-vkumar4-jira"]["headers"], {
-            "authorization": "Bearer ${MCP_U_VKUMAR4_JIRA_JIRA_TOKEN}", "x-tenant": "${MCP_U_VKUMAR4_JIRA_JIRA_TENANT}"})
+        self.assertEqual(servers["vkumar4-jira"]["headers"], {
+            "authorization": "Bearer ${MCP_VKUMAR4_JIRA_JIRA_TOKEN}", "x-tenant": "${MCP_VKUMAR4_JIRA_JIRA_TENANT}"})
         profile = a._tool_profile(ctx, a._remote_tools(ctx)[0])
         self.assertEqual([(c.header_name, c.auth_style) for c in profile.credentials],
                          [("authorization", "bearer"), ("x-tenant", "header")])
 
     def test_a_connection_s_tool_is_never_another_user_s(self):
-        a, *_ = _adapter(tools=OWN, secrets={"u-vkumar4-jira": {"JIRA_TOKEN": "t", "JIRA_TENANT": "a"}})
-        ctx = _ctx(username="other", skills=("u-vkumar4-jira",))
+        a, *_ = _adapter(tools=OWN, secrets={"vkumar4-jira": {"JIRA_TOKEN": "t", "JIRA_TENANT": "a"}})
+        ctx = _ctx(username="other", skills=("vkumar4-jira",))
         self.assertEqual(a._remote_tools(ctx), [])
-        self.assertNotIn("u-vkumar4-jira", a._mcp_wiring(ctx)[0])
+        self.assertNotIn("vkumar4-jira", a._mcp_wiring(ctx)[0])
 
     def test_user_named_endpoints_only_reach_public_addresses(self):
         a, *_ = _adapter(tools=REMOTE, secrets=VALUES)

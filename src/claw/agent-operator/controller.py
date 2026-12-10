@@ -793,9 +793,9 @@ _tools_lock = threading.Lock()
 _tools = None  # last resolved {skill: entry}
 
 
-# A user's own Tool is u-<username>-<name>; an administrator's skill or alias never starts so, so
-# users can neither squat an administrator's name nor be squatted.
-OWN_TOOL_PREFIX = "u-"
+# A user's own Tool is <username>-<name>, named after its Secret. An administrator's Tool always
+# wins a name it shares with one (see _resolve_tools), so a user can never squat an
+# administrator's skill or alias, even one registered after theirs.
 
 
 def _own_tool_ok(spec, credentials):
@@ -805,7 +805,7 @@ def _own_tool_ok(spec, credentials):
     ref = (credentials or {}).get("secretRef") or {}
     return bool(_USERNAME_RE.match(owner) and credentials and _REMOTE_URL_RE.match(spec.get("url") or "")
                 and ref.get("namespace") == f"user-{owner}" and str(ref.get("name", "")).startswith(owner + "-")
-                and spec.get("skill") == OWN_TOOL_PREFIX + str(ref.get("name", ""))
+                and spec.get("skill") == str(ref.get("name", ""))
                 and not spec.get("requiresIdentity") and not spec.get("alwaysOn")
                 and not spec.get("aliasSkills") and not spec.get("allowedRoles"))
 
@@ -813,8 +813,13 @@ def _own_tool_ok(spec, credentials):
 def _resolve_tools(items):
     """({skill: entry}, {tool name: phase}) from Tool objects.
 
-    The oldest Tool per skill wins; an off-cluster URL is Rejected; an alias never shadows a skill."""
-    items = sorted(items, key=lambda t: (t["metadata"].get("creationTimestamp") or "", t["metadata"]["name"]))
+    The oldest Tool per skill wins, but an administrator's always beats a user's own (whose skill
+    may not be an administrator's alias either); an off-cluster URL is Rejected; an alias never
+    shadows a skill."""
+    items = sorted(items, key=lambda t: (bool((t.get("spec") or {}).get("owner")),
+                                         t["metadata"].get("creationTimestamp") or "", t["metadata"]["name"]))
+    admin_aliases = {str(a) for t in items if not (t.get("spec") or {}).get("owner")
+                     for a in (t.get("spec") or {}).get("aliasSkills") or []}
     table, phases, owners = {}, {}, {}
     for t in items:
         name, spec = t["metadata"]["name"], t.get("spec") or {}
@@ -824,11 +829,9 @@ def _resolve_tools(items):
         # identity proxy only fronts in-cluster ones.
         if not skill or not (_SERVICE_URL_RE.match(url) or (credentials and _REMOTE_URL_RE.match(url))) \
                 or (credentials and spec.get("requiresIdentity")) or spec.get("credentials") and not credentials \
-                or spec.get("owner") and not _own_tool_ok(spec, credentials) \
-                or not spec.get("owner") and any(str(x).startswith(OWN_TOOL_PREFIX)
-                                                 for x in [skill, *(spec.get("aliasSkills") or [])]):
+                or spec.get("owner") and not _own_tool_ok(spec, credentials):
             phases[name] = "Rejected"
-        elif skill in table:
+        elif skill in table or spec.get("owner") and skill in admin_aliases:
             phases[name] = "Conflicting"
         else:
             phases[name], owners[skill] = "Registered", spec

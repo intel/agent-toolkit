@@ -43,11 +43,11 @@ class _Custom:
         return {"items": self.tools}
 
 
-OWN = {"spec": {"skill": "u-alice-gh", "owner": "alice",
+OWN = {"spec": {"skill": "alice-gh", "owner": "alice",
                 "credentials": {"keys": [{"key": "token"}], "secretRef": {"namespace": NS, "name": "alice-gh"}}}}
 REGISTERED = {"spec": {"skill": "jira", "credentials": {"keys": [{"key": "token"}]}}}
 SHARED = {"spec": {"skill": "org", "credentials": {"keys": [{"key": "t"}], "secretRef": {"namespace": "x", "name": "org"}}}}
-BOBS = {"spec": {"skill": "u-bob-gh", "owner": "bob",
+BOBS = {"spec": {"skill": "bob-gh", "owner": "bob",
                  "credentials": {"keys": [{"key": "token"}], "secretRef": {"namespace": "user-bob", "name": "bob-gh"}}}}
 
 

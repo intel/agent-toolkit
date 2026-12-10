@@ -47,10 +47,6 @@ spec:
                 - rule: "has(self.credentials) || self.url.matches(r'^https?://[^/]*\\.svc(\\.cluster\\.local)?([:/]|$)')"
                   message: an off-cluster url needs credentials
                 - rule: >-
-                    has(self.owner) || (!self.skill.startsWith('u-') &&
-                    (!has(self.aliasSkills) || self.aliasSkills.all(a, !a.startsWith('u-'))))
-                  message: skills and aliases starting with u- are reserved for users' own connections
-                - rule: >-
                     !has(self.credentials) || self.credentials.keys.all(k, !has(k.header) ||
                     !(k.header.lowerAscii() in ['host', 'content-length', 'content-type', 'transfer-encoding',
                     'connection', 'keep-alive', 'upgrade', 'te', 'trailer', 'expect', 'cookie'] ||
@@ -62,12 +58,12 @@ spec:
                     !has(self.owner) || (has(self.credentials) && has(self.credentials.secretRef)
                     && self.credentials.secretRef.namespace == 'user-' + self.owner
                     && self.credentials.secretRef.name.startsWith(self.owner + '-')
-                    && self.skill == 'u-' + self.credentials.secretRef.name
+                    && self.skill == self.credentials.secretRef.name
                     && !self.url.matches(r'^https?://[^/:]*\.(svc|local|internal|localhost)([:/]|$)')
                     && !self.url.matches(r'[$\{\}<>`|^\\]') && !self.url.contains('"') && !self.url.contains("'")
                     && !self.requiresIdentity && !self.alwaysOn && !has(self.aliasSkills) && !has(self.allowedRoles))
                   message: >-
-                    a user's own Tool is a remote server (not in-cluster) with skill u-<owner>-<name>, its keys in
+                    a user's own Tool is a remote server (not in-cluster) with skill <owner>-<name>, its keys in
                     Secret <owner>-<name> of namespace user-<owner>, with no identity, always-on, alias or role settings
               properties:
                 skill:

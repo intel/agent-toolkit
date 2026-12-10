@@ -592,7 +592,7 @@ export interface ConnectionRow {
 export const connectionSecretName = (username: string, name: string) => `${username}-${name.replace(/_/g, "-")}`;
 // u-<username>-<name>: administrators' skills and aliases never start with u- (CRD), so users can
 // neither squat an administrator's name nor be squatted.
-export const ownToolName = (username: string, name: string) => `u-${username}-${name}`;
+export const ownToolName = (username: string, name: string) => `${username}-${name}`;
 
 export function validateConnectionName(name: unknown, own: boolean): string {
   if (typeof name !== "string" || !(own ? OWN_NAME_RE : TOOL_SKILL_RE).test(name)) {
