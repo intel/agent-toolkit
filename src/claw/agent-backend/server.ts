@@ -23,7 +23,7 @@ import {
   listAgentsForUser, listAllAgents, createAgent, deleteAgent, setDesiredState, patchAgentCapabilities,
   updateAgentModel, updateAgentGithubToken, getAgentProvisioning, listGrantsForAgent, createGrant, revokeGrant,
   listRegisteredTools, resourceVersionOf, HARNESSES, type ModelFields,
-  validateUsername, listConnections, createConnection, updateConnection, deleteConnection,
+  validateUsername, listConnections, connectionTools, createConnection, updateConnection, deleteConnection,
   validateConnectionName, validateServer, checkConnection,
 } from "./lib/k8s.js";
 import { sanitizeWorkspace, normalizeWebFetchAllowlist } from "./lib/workspace.js";
@@ -180,7 +180,11 @@ app.get("/api/me", handled(async (req, res) => {
 
 // The Tools this caller may use; the same check guards create and patch.
 app.get("/api/tools", requireRole(ROLE_VIEWER), requireScope(SCOPE_READ), handled(async (req, res) => {
-  res.json({ tools: filterToolsForCaller(requireCtx(req), await listRegisteredTools()) });
+  const ctx = requireCtx(req);
+  const tools = filterToolsForCaller(ctx, await listRegisteredTools());
+  // The caller's own MCP servers are offered only while their connection exists.
+  const live = tools.some((t) => t.owner) ? await connectionTools(validateUsername(ctx.username)) : new Set<string>();
+  res.json({ tools: tools.filter((t) => !t.owner || live.has(t.skill)) });
 }));
 
 // ── Connections: the caller's remote MCP servers and their keys ──────────────

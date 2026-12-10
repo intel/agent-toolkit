@@ -676,6 +676,20 @@ async function pruneLegacyConnections(ns: string): Promise<void> {
   }
 }
 
+/** The Tools behind the user's connections that still exist: an own Tool whose Secret is gone is
+ *  not offered (the namespace that held it may be gone). */
+export async function connectionTools(username: string): Promise<Set<string>> {
+  try {
+    const items = (await coreApi().listNamespacedSecret({
+      namespace: ownerNamespace(username), labelSelector: `app.kubernetes.io/managed-by=agent-backend,${CONNECTION_LABEL}`,
+    })).items;
+    return new Set(items.map((sec) => sec.metadata?.annotations?.[CONNECTION_TOOL_ANNOTATION] ?? sec.metadata?.labels?.[CONNECTION_LABEL] ?? ""));
+  } catch (e) {
+    if ([404, 403].includes(apiError(e).code)) return new Set();
+    throw e;
+  }
+}
+
 export async function listConnections(username: string): Promise<ConnectionRow[]> {
   const ns = ownerNamespace(username);
   let items: k8s.V1Secret[] = [];
