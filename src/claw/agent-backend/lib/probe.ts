@@ -50,6 +50,7 @@ export function classify(status: number, contentType: string, body: string, tran
     return { state: "auth", httpStatus: status, detail: "The server refused the key: it may be expired, revoked, wrong, or lack a permission." };
   }
   if (status >= 300 && status < 400) return { state: "error", httpStatus: status, detail: `The server redirects (HTTP ${status}); use the final URL.` };
+  if (status === 400) return { state: "error", httpStatus: status, detail: "The server rejected the request (HTTP 400): often a key in the wrong format, or the wrong transport." };
   if (status === 404) return { state: "error", httpStatus: status, detail: "No MCP endpoint at this URL (HTTP 404): check the path." };
   if (status >= 400) return { state: "error", httpStatus: status, detail: `The server answered HTTP ${status}.` };
   if (transport === "sse") {

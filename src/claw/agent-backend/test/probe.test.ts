@@ -19,6 +19,7 @@ test("an answer says whether the key works, without returning the body", () => {
   assert.equal(classify(401, "", "", "streamable-http").state, "auth");
   assert.equal(classify(403, "", "", "sse").state, "auth");
   assert.equal(classify(404, "", "", "streamable-http").state, "error");
+  assert.match(classify(400, "", "", "streamable-http").detail, /wrong format/);
   assert.equal(classify(302, "", "", "streamable-http").state, "error");
   const ok = classify(200, "text/event-stream", 'event: message\ndata: {"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"name":"github-mcp-server\\u0007","version":"1.2"}}}\n\n', "streamable-http");
   assert.deepEqual([ok.state, ok.server], ["ok", { name: "github-mcp-server", version: "1.2" }]);
