@@ -27,6 +27,8 @@ interface AgentRow {
   // Live pod-readiness (see agent-backend's attachPodReadiness): null while
   // desiredState=Suspended (no pod expected) or not yet checked.
   podReady: boolean | null;
+  restarting?: boolean; // a settings change is restarting it
+  deleting?: boolean;   // deleted; its sandbox and data are still being removed
 }
 interface SharedRow extends AgentRow {
   grantedCaps: string[];
@@ -34,14 +36,17 @@ interface SharedRow extends AgentRow {
 }
 
 // Green needs both: PodReady (the pod answers now) and phase Running (a resume is done, so it holds).
-function phaseDisplay(a: { phase: string; desiredState: string; podReady: boolean | null }): {
+type PhaseInput = { phase: string; desiredState: string; podReady: boolean | null; restarting?: boolean; deleting?: boolean };
+function phaseDisplay(a: PhaseInput): {
   label: string;
   variant: "success" | "warning" | "default" | "muted";
   spinning: boolean;
 } {
+  if (a.deleting) return { label: "Deleting", variant: "muted", spinning: true };
   if (a.phase === "Failed") return { label: "Failed", variant: "muted", spinning: false };
   if (a.desiredState === "Suspended") return { label: a.phase === "IdleSuspended" ? a.phase : "Suspending", variant: "warning", spinning: a.phase !== "IdleSuspended" };
   if (a.podReady === true && a.phase === "Running") return { label: "Running", variant: "success", spinning: false };
+  if (a.restarting) return { label: "Restarting", variant: "default", spinning: true };
   const label = a.phase === "IdleSuspended" ? "Resuming" : a.phase && a.phase !== "Unknown" ? a.phase : "Starting";
   return { label, variant: "default", spinning: true };
 }
@@ -53,7 +58,7 @@ function ageOf(ts: string): string {
   return `${Math.floor(secs / 86400)}d`;
 }
 
-function PhasePill({ a }: { a: { phase: string; desiredState: string; podReady: boolean | null } }) {
+function PhasePill({ a }: { a: PhaseInput }) {
   const pd = phaseDisplay(a);
   return (
     <Badge variant={pd.variant}>
@@ -141,12 +146,16 @@ export default function AgentsPage() {
   }
 
   async function remove(a: AgentRow, reason?: string) {
-    if (!confirm(`Delete agent "${a.name}"? This removes its namespace, PVC and identity.`)) return;
+    if (!confirm(`Delete agent "${a.name}"? Its files, chat history and settings are deleted for good. This can't be undone.`)) return;
     setBusy(`${a.name}:delete`);
     try {
       const res = await fetch(`/api/agents/${a.namespace}/${a.name}`, { method: "DELETE", headers: breakGlassHeaders(reason) });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+      // Removing it takes a little while: show it as Deleting until it is gone.
+      const gone = (rows: AgentRow[]) => rows.map((r) => (r.namespace === a.namespace && r.name === a.name ? { ...r, deleting: true } : r));
+      setOwned((rows) => gone(rows));
+      setShared((rows) => gone(rows) as SharedRow[]);
       await load();
     } catch (e: any) {
       setError(String(e?.message ?? e));
@@ -168,11 +177,16 @@ export default function AgentsPage() {
     const canOpen = !admin && (!caps || caps.includes("converse"));
     const suspended = a.phase === "IdleSuspended" || a.desiredState === "Suspended";
     // null = suspended or not yet known: not ready either way.
-    const liveReason = suspended
+    const liveReason = a.deleting
+      ? "Agent is being deleted"
+      : suspended
       ? "Agent is suspended — resume it first"
       : a.podReady === true
         ? ""
-        : "Waiting for the agent's pod to be ready";
+        : a.restarting
+          ? "Agent is restarting with its new settings"
+          : "Waiting for the agent to be ready";
+    if (a.deleting) return null;
     // One reason per action (see lib/breakGlass.ts). null = the operator cancelled the
     // prompt, so nothing is sent.
     const withReason = (what: string, run: (reason?: string) => void) => () => {

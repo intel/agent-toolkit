@@ -495,17 +495,61 @@ def on_capabilities_change(reason, old, new, spec, status, name, namespace, patc
         return
     _reconcile_kc_audiences(name, spec, logger)
     ctx = AgentContext(name, spec, logger)
+    suspended = (spec or {}).get("desiredState") == "Suspended"
+    # The update restarts the harness while the sandbox stays Ready: say so until it answers.
+    conditions = _mark_restarting(namespace, name, status, suspended, logger)
     try:
         _grant_agent_ns_access(ctx.namespace, logger)
-        _get_adapter(spec).update(ctx)
+        adapter = _get_adapter(spec)
+        adapter.update(ctx)
         patch.status["lastActivity"] = _now()
         model_context = _model_context_condition(ctx)
         if model_context:
-            patch.status["conditions"] = [c for c in (status or {}).get("conditions") or []
-                                          if c.get("type") != "ModelContext"] + [model_context]
+            conditions = [c for c in conditions if c.get("type") != "ModelContext"] + [model_context]
         logger.info(f"Agent '{name}': backend re-provisioned")
     except Exception as e:
         logger.warning(f"Agent '{name}': re-provision failed: {e}")
+        adapter = None
+    if not suspended:
+        # Ends the Restarting mark either way: a failed update is NotReady, and readiness checks
+        # take over from there.
+        ready = bool(adapter) and adapter.ready(ctx)
+        unmarked = [c for c in conditions if c.get("type") != "PodReady"]
+        conditions = _pod_ready_conditions({"conditions": unmarked}, ready, suspended)
+    patch.status["conditions"] = conditions
+
+
+RESTARTING = "Restarting"
+# A Restarting mark older than this is stale (its handler died): readiness checks take over.
+RESTARTING_STALE_SECONDS = 300
+
+
+def _mark_restarting(namespace, name, status, suspended, logger):
+    """Write PodReady False (Restarting) now, so clients see the restart while the handler runs;
+    returns the conditions written (or the current ones when it is suspended or the write fails)."""
+    current = (status or {}).get("conditions") or []
+    if suspended:
+        return current
+    conditions = [c for c in current if c.get("type") != "PodReady"] + [{
+        "type": "PodReady", "status": "False", "lastTransitionTime": _now(),
+        "reason": RESTARTING, "message": "the agent is restarting with its new settings"}]
+    try:
+        kubernetes.client.CustomObjectsApi().patch_namespaced_custom_object_status(
+            API_GROUP, API_VERSION, namespace, AGENT_PLURAL, name, {"status": {"conditions": conditions}})
+    except Exception as e:
+        logger.warning(f"Agent '{name}': cannot mark it restarting: {e}")
+        return current
+    return conditions
+
+
+def _restarting(status, now=None):
+    """Is a live edit's restart under way (PodReady False, Restarting, and recent)?"""
+    c = next((c for c in (status or {}).get("conditions") or [] if c.get("type") == "PodReady"), None)
+    if not c or c.get("reason") != RESTARTING:
+        return False
+    since = _parse_time(c.get("lastTransitionTime"))
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    return bool(since) and (now - since).total_seconds() < RESTARTING_STALE_SECONDS
 
 
 CONNECTIONS_ANNOTATION = "intel-stack.io/connections-revision"
@@ -602,6 +646,8 @@ def pod_readiness(spec, status, name, namespace, patch, logger, **_):
     adapter = _get_adapter(spec)
     ready = adapter.ready(AgentContext(name, spec, logger))
     _restart_stopped(adapter, ready, spec, status, name, patch, logger)
+    if ready and _restarting(status):
+        return  # the live edit's handler says when the harness answers again
     _patch_pod_ready(patch, status, ready, (spec or {}).get("desiredState") == "Suspended")
 
 
@@ -633,6 +679,8 @@ def on_sandbox_event(type, name, namespace, status, logger, **_):
     try:
         agent = api.get_namespaced_custom_object(API_GROUP, API_VERSION, owner_ns, AGENT_PLURAL, name)
         ready = any(c.get("type") == "Ready" and c.get("status") == "True" for c in (status or {}).get("conditions") or [])
+        if ready and _restarting(agent.get("status")):
+            return  # the sandbox is up, but the restarted harness may not answer yet
         conditions = _pod_ready_conditions(agent.get("status"), ready, agent["spec"].get("desiredState") == "Suspended")
         if conditions:  # resourceVersion: a concurrent status write wins, and the timer catches up
             api.patch_namespaced_custom_object_status(API_GROUP, API_VERSION, owner_ns, AGENT_PLURAL, name, {
@@ -1447,6 +1495,34 @@ def _delete_agent_namespace(ns, agent_name, logger):
     _delete_namespace(ns, logger)
 
 
+def _has_connections(ns):
+    """Does owner namespace user-<username> hold any of the user's connections? Found from the
+    Tools, each read by name: the operator lists no Secrets. Raises when it cannot tell."""
+    if not ns.startswith("user-"):
+        return False
+    username = ns[len("user-"):]
+    tools = kubernetes.client.CustomObjectsApi().list_cluster_custom_object(
+        API_GROUP, API_VERSION, TOOL_PLURAL).get("items", [])
+    core = kubernetes.client.CoreV1Api()
+    for t in tools:
+        spec = t.get("spec") or {}
+        creds = spec.get("credentials") or {}
+        ref = creds.get("secretRef") or {}
+        if spec.get("owner") == username and ref.get("namespace") == ns:
+            name = ref.get("name")  # the user's own server: its Tool names the Secret
+        elif spec.get("skill") and creds and not ref and not spec.get("owner"):
+            name = connection_secret(username, spec["skill"])  # a registered tool taking their keys
+        else:
+            continue
+        try:
+            core.read_namespaced_secret(name, ns)
+            return True
+        except kubernetes.client.ApiException as e:
+            if e.status != 404:
+                raise
+    return False
+
+
 def _reap_owner_namespace(ns, exclude, logger):
     """Delete an owner namespace (labelled owner-namespace=true) once its last Agent is gone."""
     try:
@@ -1468,13 +1544,12 @@ def _reap_owner_namespace(ns, exclude, logger):
     # A user's connections (their keys) outlive their agents: deleting the last agent must not
     # take them, nor leave their own Tool pointing at a Secret that is gone.
     try:
-        kept = kubernetes.client.CoreV1Api().list_namespaced_secret(
-            ns, label_selector=f"app.kubernetes.io/managed-by=agent-backend,{CONNECTION_LABEL}").items
+        kept = _has_connections(ns)
     except Exception as e:
-        logger.warning(f"Owner-namespace reap: cannot list connections in '{ns}': {e}")
+        logger.warning(f"Owner-namespace reap: cannot check connections in '{ns}': {e}")
         return
     if kept:
-        logger.info(f"Owner namespace '{ns}' has no agents but keeps {len(kept)} connection(s)")
+        logger.info(f"Owner namespace '{ns}' has no agents but keeps the user's connections")
         return
     logger.info(f"Owner namespace '{ns}' is empty — reaping")
     _delete_namespace(ns, logger)

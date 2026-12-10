@@ -21,3 +21,11 @@ test("a failed agent marks its false conditions as errors", () => {
   const { steps } = provisioningSteps(agent("Failed", [{ type: "BackendReady", status: "False", reason: "ProvisioningFailed" }]));
   assert.equal(steps.find((s) => s.key === "backend")?.state, "error");
 });
+
+test("a settings change shows as restarting until the agent answers again", () => {
+  const restarting = provisioningSteps(agent("Running", [{ type: "PodReady", status: "False", reason: "Restarting" }]));
+  assert.equal(restarting.restarting, true);
+  assert.equal(restarting.steps.find((s) => s.key === "pod")?.state, "pending");
+  assert.equal(provisioningSteps(agent("Running", [{ type: "PodReady", status: "False", reason: "NotReady" }])).restarting, false);
+  assert.equal(provisioningSteps(agent("Running", [{ type: "PodReady", status: "True", reason: "Ready" }])).restarting, false);
+});

@@ -331,6 +331,9 @@ class _Seeder:
     def update(self, ctx):
         self.updates += 1
 
+    def ready(self, ctx):
+        return True
+
 
 class WorkspaceChangeTest(unittest.TestCase):
     """The agents keep editing the team files; a spec edit must not put the seed back."""
@@ -361,3 +364,74 @@ class WorkspaceChangeTest(unittest.TestCase):
         C.on_capabilities_change(reason="update", old=["exec"], new=[], spec=spec("vkumar4", workspace={"GOALS.md": "x"}),
                                  status={}, name="nova", namespace="user-vkumar4", patch=Patch(), logger=Logger())
         self.assertEqual((self.adapter.updates, self.adapter.seeded), (1, []))
+
+
+class _Restarter:
+    def __init__(self, ready=True, boom=None):
+        self._ready, self.boom, self.updates = ready, boom, 0
+
+    def update(self, ctx):
+        self.updates += 1
+        if self.boom:
+            raise self.boom
+
+    def ready(self, ctx):
+        return self._ready
+
+
+class _StatusWrites:
+    def __init__(self):
+        self.writes = []
+
+    def patch_namespaced_custom_object_status(self, group, version, ns, plural, name, body):
+        self.writes.append(body)
+
+
+def _pod_ready(conditions):
+    return next(c for c in conditions if c["type"] == "PodReady")
+
+
+class LiveEditRestartTest(unittest.TestCase):
+    """A live edit restarts the harness while the sandbox stays Ready: the agent says Restarting
+    until the harness answers, and nothing marks it ready before that."""
+
+    def setUp(self):
+        self.api = _StatusWrites()
+        saved = C.kubernetes.client.CustomObjectsApi
+        self.addCleanup(setattr, C.kubernetes.client, "CustomObjectsApi", saved)
+        C.kubernetes.client.CustomObjectsApi = lambda: self.api
+        for fn in ("_grant_agent_ns_access", "_reconcile_kc_audiences", "_model_context_condition"):
+            self.addCleanup(setattr, C, fn, getattr(C, fn))
+        C._grant_agent_ns_access = lambda ns, logger: None
+        C._reconcile_kc_audiences = lambda name, spec, logger: None
+        C._model_context_condition = lambda ctx: None
+
+    def _edit(self, adapter, **extra):
+        use_adapter(self, adapter)
+        patch = Patch()
+        status = {"conditions": [{"type": "PodReady", "status": "True", "reason": "Ready"}]}
+        C.on_capabilities_change(reason="update", old=["a"], new=["b"], spec=spec("vkumar4", **extra),
+                                 status=status, name="nova", namespace="user-vkumar4", patch=patch, logger=Logger())
+        return patch
+
+    def test_restarting_is_written_first_then_ready(self):
+        patch = self._edit(_Restarter())
+        self.assertEqual(_pod_ready(self.api.writes[0]["status"]["conditions"])["reason"], "Restarting")
+        self.assertEqual(_pod_ready(patch.status["conditions"])["status"], "True")
+
+    def test_a_failed_update_leaves_it_not_ready(self):
+        patch = self._edit(_Restarter(boom=RuntimeError("boom")))
+        pr = _pod_ready(patch.status["conditions"])
+        self.assertEqual((pr["status"], pr["reason"]), ("False", "NotReady"))
+
+    def test_a_suspended_agent_is_not_marked_restarting(self):
+        self._edit(_Restarter(), desiredState="Suspended")
+        self.assertEqual(self.api.writes, [])
+
+    def test_a_recent_restarting_mark_holds_and_a_stale_one_does_not(self):
+        now = datetime.datetime(2026, 12, 10, 8, 0, tzinfo=datetime.timezone.utc)
+        mark = lambda secs: {"conditions": [{"type": "PodReady", "status": "False", "reason": "Restarting",
+                                             "lastTransitionTime": (now - datetime.timedelta(seconds=secs)).isoformat()}]}
+        self.assertTrue(C._restarting(mark(10), now=now))
+        self.assertFalse(C._restarting(mark(C.RESTARTING_STALE_SECONDS + 1), now=now))
+        self.assertFalse(C._restarting({"conditions": [{"type": "PodReady", "status": "False", "reason": "NotReady"}]}, now=now))

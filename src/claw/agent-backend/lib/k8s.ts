@@ -123,6 +123,8 @@ export interface AgentRow {
   memoryRef: string;
   age: string;
   podReady: boolean | null; // null while suspended
+  restarting: boolean; // a settings change restarts it (PodReady False, reason Restarting)
+  deleting: boolean;   // deleted; its sandbox and data are still being removed
 }
 
 const condition = (obj: any, type: string) => (obj?.status?.conditions ?? []).find((c: any) => c?.type === type);
@@ -145,6 +147,8 @@ function toRow(obj: any): AgentRow {
     memoryRef: status.memoryRef ?? "",
     age: obj.metadata?.creationTimestamp ?? "",
     podReady: desiredState === "Running" ? condition(obj, "PodReady")?.status === "True" : null,
+    restarting: desiredState === "Running" && condition(obj, "PodReady")?.reason === "Restarting",
+    deleting: !!obj.metadata?.deletionTimestamp,
   };
 }
 
@@ -534,7 +538,7 @@ export async function getAgentProvisioning(crNs: string, name: string) {
   return provisioningSteps(await getAgent(crNs, name));
 }
 
-export function provisioningSteps(agent: any): { phase: string; runtime: string; steps: ProvisioningStep[] } {
+export function provisioningSteps(agent: any): { phase: string; runtime: string; restarting: boolean; steps: ProvisioningStep[] } {
   const crNs = agent?.metadata?.namespace ?? "", name = agent?.metadata?.name ?? "";
   const phase = agent?.status?.phase ?? "Pending";
   const steps = STEPS.map(([key, label, type]) => {
@@ -543,7 +547,8 @@ export function provisioningSteps(agent: any): { phase: string; runtime: string;
       : ["Disabled", "Suspended"].includes(c.reason) ? "na" : phase === "Failed" ? "error" : "pending";
     return { key, label, state, detail: c?.message ?? "" };
   });
-  return { phase, runtime: harnessOf(agent?.spec), steps: [{ key: "agent", label: "Agent", state: "ok", detail: `${crNs}/${name}` }, ...steps] };
+  const restarting = (agent?.spec?.desiredState ?? "Running") === "Running" && condition(agent, "PodReady")?.reason === "Restarting";
+  return { phase, runtime: harnessOf(agent?.spec), restarting, steps: [{ key: "agent", label: "Agent", state: "ok", detail: `${crNs}/${name}` }, ...steps] };
 }
 
 // ── Connections: a user's remote MCP servers and their keys ──────────────────

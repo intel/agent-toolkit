@@ -77,7 +77,7 @@ export default function AgentDetail() {
   const [isOwner, setIsOwner] = useState(false);
   const [caps, setCaps] = useState<string[]>([]);
   const [grants, setGrants] = useState<Grant[]>([]);
-  const [prov, setProv] = useState<{ phase: string; runtime: string; steps: any[] } | null>(null);
+  const [prov, setProv] = useState<{ phase: string; runtime: string; restarting?: boolean; steps: any[] } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const me = useMe();
@@ -216,7 +216,7 @@ export default function AgentDetail() {
   const liveReason = suspended
     ? "Agent is suspended — resume it first"
     : !podReady
-      ? "Waiting for the agent's pod to be ready"
+      ? prov?.restarting ? "Agent is restarting with its new settings" : "Waiting for the agent to be ready"
       : "";
 
   return (
@@ -264,7 +264,7 @@ export default function AgentDetail() {
             />
             {/* `phase`, not status.phase — the polled value, so this line and the
                 buttons below it never disagree. */}
-            <Kv k="Phase" v={`${phase}${status.suspendReason ? ` (${status.suspendReason})` : ""}`} />
+            <Kv k="Phase" v={`${prov?.restarting && !podReady ? "Restarting" : phase}${status.suspendReason ? ` (${status.suspendReason})` : ""}`} />
             <Kv k="Desired" v={spec.desiredState || "Running"} />
             <Kv k="Memory" v={status.memoryRef || "—"} />
             <Kv k="Backend" v={status.backendRef ? `${status.backendRef.kind}/${status.backendRef.name}` : "—"} />

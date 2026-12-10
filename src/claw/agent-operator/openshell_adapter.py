@@ -53,6 +53,8 @@ NO_KEY = harnesses.NO_KEY
 # a conversation. With no size known, assume this rather than OpenClaw's 200000, which outgrows
 # most self-hosted models and fails once a conversation is longer than the model's limit.
 MIN_CONTEXT_WINDOW = 32768
+# How long a live edit waits for the restarted harness to answer before giving up on it.
+HARNESS_WAIT_SECONDS = 120
 FALLBACK_CONTEXT_WINDOW = 32768
 # Workspace keys are relative paths of plain segments.
 _WORKSPACE_PATH_RE = re.compile(r"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$")
@@ -391,6 +393,24 @@ class OpenShellAdapter:
         self.update_policy(ctx)
         self._write(ctx, self.harness(ctx).config_path, self._config_json(ctx))
         self._exec(ctx, self.harness(ctx).restart)
+        if _running(ctx) and not self.wait_harness(ctx):
+            ctx.logger.warning(f"'{ctx.name}': the harness did not answer within {HARNESS_WAIT_SECONDS}s of its restart")
+
+    def wait_harness(self, ctx, timeout=None, interval=3):
+        """True once the harness accepts connections on its port again (after a restart); the
+        sandbox stays Ready meanwhile, so its condition cannot tell."""
+        port = int(self.harness(ctx).port)
+        probe = ["node", "-e", "require('net').connect(%d,'127.0.0.1')"
+                 ".on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))" % port]
+        deadline = time.monotonic() + (HARNESS_WAIT_SECONDS if timeout is None else timeout)
+        while True:
+            try:
+                self._exec(ctx, probe, timeout=15)
+                return True
+            except Exception:
+                if time.monotonic() >= deadline:
+                    return False
+                time.sleep(interval)
 
     def seed(self, ctx, files):
         """Write the spec.workspace files whose content changed; the workspace survives restarts."""

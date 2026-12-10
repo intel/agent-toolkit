@@ -51,8 +51,7 @@ rules:
     verbs: ["get", "list", "watch", "create", "patch", "delete"]
   - apiGroups: [""]
     resources: ["secrets"]
-    # list: an owner namespace that still holds a user's connections is not reaped.
-    verbs: ["get", "list", "create", "update", "delete"]
+    verbs: ["get", "create", "update", "delete"]
   - apiGroups: [""]
     resources: ["configmaps"]
     verbs: ["get", "create", "update"]
