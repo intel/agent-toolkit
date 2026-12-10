@@ -48,6 +48,11 @@ defaultModel: ""
 # through the AI Gateway): its /models gives the size the model serves when no gateway says.
 modelServerUrl: ""
 modelListKeySecret: agent-backend-model-list
+# The Connections page's "is it working?" check goes out through this proxy, as OpenShell's
+# agents do (http:// only; hosts in noProxy go direct). Only that check uses it.
+checkProxy:
+  https: ""
+  noProxy: ""
 
 audit:
   retention:

@@ -168,6 +168,9 @@
       defaultModel: "{{ claw_model_id }}"
       modelServerUrl: "{{ claw_model_server_url }}"
       modelListKeySecret: "{{ agent_backend_model_list_secret }}"
+      checkProxy:
+        https: "{{ https_proxy | default('') }}"
+        noProxy: "{{ no_proxy | default('') }}"
       audit:
         retention:
           months: "{{ agent_backend_audit_retention_months }}"

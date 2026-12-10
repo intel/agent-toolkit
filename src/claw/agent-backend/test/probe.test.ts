@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isPublicAddress, classify, probeMcp } from "../lib/probe.js";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { isPublicAddress, classify, probeMcp, bypassesProxy, proxyFromEnv } from "../lib/probe.js";
 
 test("only public unicast addresses are checked; the backend can reach in-cluster ones", () => {
   for (const a of ["140.82.112.21", "8.8.8.8", "2606:50c0:8000::153"]) assert.equal(isPublicAddress(a), true, a);
@@ -33,4 +35,32 @@ test("a host that is an in-cluster or private address is never contacted", async
     const r = await probeMcp(url, "streamable-http", { authorization: "Bearer x" });
     assert.ok(["blocked", "unreachable"].includes(r.state), `${url}: ${r.state}`);
   }
+});
+
+test("no_proxy names and their subdomains go direct; only an http:// proxy is used", () => {
+  const np = [".intel.com", "example.org", "10.0.0.0/8"];
+  for (const h of ["intel.com", "api.intel.com", "example.org", "a.example.org"]) assert.equal(bypassesProxy(h, np), true, h);
+  for (const h of ["api.githubcopilot.com", "notintel.com", "example.org.evil.io"]) assert.equal(bypassesProxy(h, np), false, h);
+  assert.equal(bypassesProxy("anything", ["*"]), true);
+  assert.equal(proxyFromEnv({ MCP_CHECK_HTTPS_PROXY: "http://proxy:912", MCP_CHECK_NO_PROXY: " .A.com ,b" }).url?.host, "proxy:912");
+  assert.deepEqual(proxyFromEnv({ MCP_CHECK_NO_PROXY: " .A.com ,b" }).noProxy, [".a.com", "b"]);
+  assert.equal(proxyFromEnv({ MCP_CHECK_HTTPS_PROXY: "socks5://p:1" }).url, undefined);
+  assert.equal(proxyFromEnv({ MCP_CHECK_HTTPS_PROXY: "::bad" }).url, undefined);
+});
+
+test("the proxy is asked for the checked address, so it cannot resolve the name elsewhere", async () => {
+  const asked: string[] = [];
+  const proxy = http.createServer();
+  proxy.on("connect", (req, socket) => { asked.push(String(req.url)); socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"); });
+  await new Promise<void>((r) => proxy.listen(0, "127.0.0.1", r));
+  const port = (proxy.address() as AddressInfo).port;
+  try {
+    const via = { url: new URL(`http://127.0.0.1:${port}`), noProxy: [] };
+    const r = await probeMcp("https://93.184.215.14/mcp", "streamable-http", { authorization: "Bearer x" }, via);
+    assert.equal(r.state, "unreachable");
+    assert.match(r.detail, /proxy refused.*403/);
+    const v6 = await probeMcp("https://[2606:4700::1111]:8443/mcp", "sse", {}, via);
+    assert.equal(v6.state, "unreachable");
+    assert.deepEqual(asked, ["93.184.215.14:443", "[2606:4700::1111]:8443"]);
+  } finally { proxy.close(); }
 });
