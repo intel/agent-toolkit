@@ -105,7 +105,7 @@ export default function GatewayModelPicker({ initial, onChange }: {
           hint={selected.contextWindow
             ? `From ${MIN_CONTEXT_WINDOW} to ${selected.contextWindow} (what the model serves). Lower makes the agent summarise sooner.`
             : `At least ${MIN_CONTEXT_WINDOW}. The model's size is unknown: enter what it serves.`}>
-          <Input id="m-context" type="number" min={MIN_CONTEXT_WINDOW} max={selected.contextWindow} step={1024}
+          <Input id="m-context" type="number" min={MIN_CONTEXT_WINDOW} max={selected.contextWindow} step={1}
             value={size} onChange={(e) => choose(gateways, provider, id, e.target.value)} />
         </Field>
       )}
