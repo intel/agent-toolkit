@@ -712,6 +712,22 @@ function toolTakingKeys(tools: any[], skill: string): any {
   return t;
 }
 
+/** The user's own Tool `skill` left behind when its Secret went (an older operator deleted the
+ *  namespace with the last agent) blocks the same connection from being made again: delete it. */
+async function dropOrphanedOwnTool(tools: any[], username: string, skill: string, ns: string, secret: string): Promise<any[]> {
+  const t = tools.find((x) => x?.metadata?.name === skill && x?.spec?.owner === username);
+  if (!t) return tools;
+  const exists = await coreApi().readNamespacedSecret({ name: secret, namespace: ns }).then(() => true, (e) => {
+    if (apiError(e).code === 404) return false;
+    throw e;
+  });
+  if (exists) return tools;
+  await customObjects().deleteClusterCustomObject({ group: GROUP, version: VERSION, plural: "tools", name: skill }).catch((e) => {
+    if (apiError(e).code !== 404) throw e;
+  });
+  return tools.filter((x) => x !== t);
+}
+
 /** Make a connection: the values for a registered Tool (`server` absent) or the user's own
  *  server (a Tool <username>-<name> is made too). `allowed` says whether the caller may have
  *  that registered Tool. */
@@ -721,10 +737,11 @@ export async function createConnection(username: string, name: string, rawValues
   if ((await listConnections(username)).length >= MAX_CONNECTIONS) {
     throw Object.assign(new Error(`at most ${MAX_CONNECTIONS} connections; delete one first`), { status: 409 });
   }
-  const tools = await rawTools();
+  let tools = await rawTools();
   let skill = name, keys: string[];
   if (server) {
     skill = ownToolName(username, name);
+    tools = await dropOrphanedOwnTool(tools, username, skill, ns, connectionSecretName(username, name));
     if (tools.some((t) => [t?.spec?.skill, t?.metadata?.name, ...strings(t?.spec?.aliasSkills)].some((n) => n === name || n === skill))) {
       throw Object.assign(new Error(`'${name}' is already a tool's name; pick another`), { status: 409 });
     }

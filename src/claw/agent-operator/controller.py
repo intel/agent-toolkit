@@ -1465,6 +1465,17 @@ def _reap_owner_namespace(ns, exclude, logger):
         return
     if any(a.get("metadata", {}).get("name") != exclude for a in agents):
         return
+    # A user's connections (their keys) outlive their agents: deleting the last agent must not
+    # take them, nor leave their own Tool pointing at a Secret that is gone.
+    try:
+        kept = kubernetes.client.CoreV1Api().list_namespaced_secret(
+            ns, label_selector=f"app.kubernetes.io/managed-by=agent-backend,{CONNECTION_LABEL}").items
+    except Exception as e:
+        logger.warning(f"Owner-namespace reap: cannot list connections in '{ns}': {e}")
+        return
+    if kept:
+        logger.info(f"Owner namespace '{ns}' has no agents but keeps {len(kept)} connection(s)")
+        return
     logger.info(f"Owner namespace '{ns}' is empty — reaping")
     _delete_namespace(ns, logger)
 
