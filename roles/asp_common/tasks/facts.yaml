@@ -34,7 +34,8 @@
       {{ (agentsysperf_image_tag or (_asp_describe.stdout | default('', true) | trim) or 'dev')
          | regex_replace('[^A-Za-z0-9_.-]', '-') | truncate(63, true, '')
          | regex_replace('^[^A-Za-z0-9]+|[^A-Za-z0-9]+$', '') }}
-    _asp_nodes: "{{ (groups['kube_control_plane'] | default([])) | union(groups['kube_node'] | default([])) }}"
+    # union would shuffle them, and the first is the default build node.
+    _asp_nodes: "{{ ((groups['kube_control_plane'] | default([])) + (groups['kube_node'] | default([]))) | unique }}"
     _asp_istio: "{{ istio_enabled | default(true) | bool }}"
     _asp_litellm_ns: "{{ litellm_namespace | default('litellm') }}"
     _asp_pgvector_ns: "{{ pgvector_namespace | default('pgvector') }}"

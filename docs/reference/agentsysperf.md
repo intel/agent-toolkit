@@ -62,7 +62,7 @@ This removes AgentSysPerf and leaves the rest of the toolkit running: the dashbo
 
 | Component | What it does |
 |---|---|
-| `asp_platform` | Preflight; the results database `aspdb` on pgvector and Secret `asp-pg-dsn`; a non-admin LiteLLM key (`asp-litellm-key`); the driver's ServiceAccount, RBAC and router token (`asp-runner`); Langfuse keys, a Pushgateway and Grafana dashboards; the cluster contract (ConfigMap `asp-cluster-env`) every run reads |
+| `asp_platform` | Preflight; the results database `aspdb` on pgvector and Secret `asp-pg-dsn`; a non-admin LiteLLM key (`asp-litellm-key`); the driver's ServiceAccount and RBAC (`asp-runner`); the router token, for a ServiceAccount with no rights (`agentsysperf-router-client`); Langfuse keys, a Pushgateway and Grafana dashboards; the cluster contract (ConfigMap `asp-cluster-env`) every run reads |
 | `asp_images` | Builds the driver and dashboard images once with a pinned BuildKit, loads them on every node, labels the nodes (`agentsysperf.intel.com/images`) |
 | `asp_dashboard` | The dashboard, published on the gateway with Keycloak sign-in |
 
@@ -75,7 +75,7 @@ In `env/<env>/config.agent-toolkit.yaml`:
 | Key | Default | Purpose |
 |---|---|---|
 | `agentsysperf_enabled` | `false` | Install AgentSysPerf with the toolkit |
-| `agentsysperf_version` | `v2.0.0rc4` | AgentSysPerf release whose source is fetched |
+| `agentsysperf_version` | `v2.0.0rc5` | AgentSysPerf release whose source is fetched; `v2.0.0rc5` or later on agent-sandbox v1.0.12 |
 | `agentsysperf_repo_url` | `https://github.com/intel/agentsysperf` | Where it is fetched from |
 | `agentsysperf_repo_dir` | `""` | A checkout of your own instead of the fetch |
 | `agentsysperf_task_egress` | `direct` | `direct` (with `agentsysperf_public_nameservers`) or `proxy` (the site proxy, by address) |
@@ -89,6 +89,7 @@ In `env/<env>/config.agent-toolkit.yaml`:
 ## Known limitations
 
 - **The public AgentSysPerf repository has no 2.0 release yet.** Until it does, point `agentsysperf_repo_url` at a repository that has `agentsysperf_version`, or set `agentsysperf_repo_dir`.
+- **The sandbox router ends a request after 30 s.** agent-sandbox v1.0.12's Go router answers HTTP 502 when a command's answer has not started by then. AgentSysPerf `v2.0.0rc5` and later wait for longer commands inside the task pod; `v2.0.0rc4` and earlier fail any command that runs longer than 30 s.
 - **Images are built on the nodes** until AgentSysPerf publishes them; then set `agentsysperf_image_source: registry`. Building copies the images to the other nodes one at a time, through the installer host.
 - **Measurement-grade CPU pinning:** runs use the toolkit's NRI policies. AgentSysPerf's `apply.sh` stays a manual step.
 - **No internet and no proxy:** task pods cannot install their runtime. Use the site proxy until AgentSysPerf ships a prebuilt runtime or a local package index.

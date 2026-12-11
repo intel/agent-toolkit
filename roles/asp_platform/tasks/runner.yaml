@@ -35,8 +35,43 @@
     timeout: "{{ asp_platform_helm_timeout }}"
 
 # agent-sandbox v1.x authenticates router calls with a ServiceAccount token (TokenReview,
-# no audience). Until the driver reads its own rotated token, this Secret holds one.
-- name: "asp_platform | runner | Router token for the driver"
+# no audience). Not the driver's: anything that reads the Secret gets the token's rights.
+- name: "asp_platform | runner | Router client ServiceAccount, with no rights"
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata:
+        name: "{{ agentsysperf_router_client_sa }}"
+        namespace: "{{ agentsysperf_sandbox_namespace }}"
+  when: _asp_router_v1 | bool
+
+- name: "asp_platform | runner | Existing router token"
+  kubernetes.core.k8s_info:
+    kind: Secret
+    namespace: "{{ agentsysperf_sandbox_namespace }}"
+    name: asp-router-token
+  register: _asp_router_token_old
+  no_log: true
+  when: _asp_router_v1 | bool
+
+# A token Secret cannot move to another ServiceAccount; an earlier install made it for the driver.
+- name: "asp_platform | runner | Drop a router token of another ServiceAccount"
+  kubernetes.core.k8s:
+    state: absent
+    api_version: v1
+    kind: Secret
+    namespace: "{{ agentsysperf_sandbox_namespace }}"
+    name: asp-router-token
+    wait: true
+  when:
+    - _asp_router_v1 | bool
+    - _asp_router_token_old.resources | default([]) | length > 0
+    - ((_asp_router_token_old.resources | first).metadata.annotations | default({}))['kubernetes.io/service-account.name']
+      | default('') != agentsysperf_router_client_sa
+
+- name: "asp_platform | runner | Router token"
   kubernetes.core.k8s:
     state: present
     definition:
@@ -47,7 +82,7 @@
         name: asp-router-token
         namespace: "{{ agentsysperf_sandbox_namespace }}"
         annotations:
-          kubernetes.io/service-account.name: "{{ agentsysperf_driver_sa }}"
+          kubernetes.io/service-account.name: "{{ agentsysperf_router_client_sa }}"
   when: _asp_router_v1 | bool
 
 - name: "asp_platform | runner | Wait for the token"
