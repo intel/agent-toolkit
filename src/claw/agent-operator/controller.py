@@ -106,7 +106,7 @@ IDENTITY_PROXY_PORT_BASE = int(os.environ.get("IDENTITY_PROXY_PORT_BASE") or 890
 IDENTITY_PROXY_PORT_SPAN = int(os.environ.get("IDENTITY_PROXY_PORT_SPAN") or 16)
 IDENTITY_PROXY_NAME = "identity-proxy"
 IDENTITY_PROXY_LABELS = {**MANAGED_BY, "intel-stack.io/component": "identity-proxy"}
-IDENTITY_PROXY_CRED_DIR = "/etc/agent-tool-credentials"
+# The identity proxy's per-agent tool credentials (a GitHub PAT) of earlier releases: deleted.
 TOOL_CREDENTIALS_SECRET_SUFFIX = "-tool-credentials"
 
 # Each agent's dashboard and chat at https://<GW_HOSTNAME>/gw/<owner ns>/<name>/: the platform
@@ -133,15 +133,11 @@ KEYCLOAK_CLIENT_ID = os.environ.get("KEYCLOAK_CLIENT_ID", "")
 KEYCLOAK_CLIENT_SECRET = os.environ.get("KEYCLOAK_CLIENT_SECRET", "")
 # One audience per MCP server, assigned OPTIONAL so a token carries only the one requested.
 MCP_AUDIENCES = [a.strip() for a in os.environ.get(
-    "MCP_AUDIENCES", "mcp-memory,mcp-github").split(",") if a.strip()]
+    "MCP_AUDIENCES", "mcp-memory").split(",") if a.strip()]
 # {scope: tools it covers}; DEFAULT scopes, withheld only when every covered tool is denied.
 PERMISSION_SCOPES = {
     "tools:memory.read": ["memory_read", "memory_list_tiers"],
     "tools:memory.write": ["memory_write"],
-    "tools:github.read": ["list_issues", "get_issue", "list_repo_tree",
-                          "get_file_contents", "get_pull_request"],
-    "tools:github.write": ["create_issue", "add_issue_comment", "create_branch",
-                           "commit_file", "create_pull_request", "mark_pr_ready"],
 }
 
 # A Tool receives the agent's token, so it must be an in-cluster Service: `.svc` plus
@@ -242,7 +238,6 @@ class AgentContext:
         self.workspace_files = self.spec.get("workspace", {}) or {}
         self.logger = logger
         self.model = self.spec.get("model", {}) or {}
-        self.github_token = self._read_secret_key(self.spec.get("githubTokenSecretRef"), "token")
 
     def _read_secret_key(self, secret_name, key):
         """Decoded `key` of a Secret in the agent namespace, or None (never raises).
@@ -486,7 +481,6 @@ def on_desired_state(new, old, status, spec, name, namespace, patch, logger, **_
 @kopf.on.field(API_GROUP, API_VERSION, AGENT_PLURAL, field="spec.toolsDeny")
 @kopf.on.field(API_GROUP, API_VERSION, AGENT_PLURAL, field="spec.model")
 @kopf.on.field(API_GROUP, API_VERSION, AGENT_PLURAL, field="spec.modelSecretRef")
-@kopf.on.field(API_GROUP, API_VERSION, AGENT_PLURAL, field="spec.githubTokenSecretRef")
 def on_capabilities_change(reason, old, new, spec, status, name, namespace, patch, logger, **_):
     """Re-render and roll the backend on a live edit.
 
@@ -1277,12 +1271,11 @@ def _apply_proxy_workload(ns, name, labels, config_hash, pod_spec, service_ports
            name, ns, service, logger, f"{name} Service")
 
 
-def _apply_identity_proxy(agent_name, agent_ns, routes, logger, tool_credentials=None, running=True):
+def _apply_identity_proxy(agent_name, agent_ns, routes, logger, running=True):
     """Per-agent identity proxy: holds the client secret and attaches the bearer token.
 
-    `routes` is {port: {"url", "scope", "credHeaders"?}} from the adapter; `tool_credentials`
-    {file: value} go in their own Secret, replaced every time so a revoked PAT disappears.
-    A suspended agent (`running` False) keeps the Deployment with no pod."""
+    `routes` is {port: {"url", "scope"}} from the adapter. A suspended agent (`running` False)
+    keeps the Deployment with no pod."""
     c = kubernetes.client
     core = c.CoreV1Api()
     routes = {int(p): r for p, r in (routes or {}).items()}
@@ -1294,27 +1287,22 @@ def _apply_identity_proxy(agent_name, agent_ns, routes, logger, tool_credentials
     if not _apply(core.create_namespaced_config_map, core.replace_namespaced_config_map,
                   cm_name, agent_ns, cm, logger, "identity-proxy ConfigMap"):
         return
-    cred_secret = f"{agent_name}{TOOL_CREDENTIALS_SECRET_SUFFIX}"
-    _apply(core.create_namespaced_secret, core.replace_namespaced_secret, cred_secret, agent_ns,
-           c.V1Secret(metadata=c.V1ObjectMeta(name=cred_secret, namespace=agent_ns,
-                                              labels=IDENTITY_PROXY_LABELS),
-                      string_data={k: v for k, v in (tool_credentials or {}).items() if v}),
-           logger, "identity-proxy tool credentials")
+    # An earlier release's tool credentials (a GitHub PAT) go: nothing reads them now.
+    try:
+        core.delete_namespaced_secret(f"{agent_name}{TOOL_CREDENTIALS_SECRET_SUFFIX}", agent_ns)
+    except c.ApiException as e:
+        if e.status != 404:
+            logger.warning(f"cannot delete the old tool credentials of '{agent_name}': {e}")
     # Optional secrets: a pod that starts and 503s recovers once kubelet syncs them.
     pod_spec = _proxy_pod_spec(
         "identity_proxy.py", cm_name, "/etc/identity-proxy",
         env=[c.V1EnvVar(name="ROUTES_PATH", value="/etc/identity-proxy/routes.json"),
-             c.V1EnvVar(name="CREDS_DIR", value="/etc/agent-identity"),
-             c.V1EnvVar(name="CRED_HEADER_DIR", value=IDENTITY_PROXY_CRED_DIR)],
+             c.V1EnvVar(name="CREDS_DIR", value="/etc/agent-identity")],
         ports=sorted(routes),
         extra_volumes=[
             c.V1Volume(name="identity", secret=c.V1SecretVolumeSource(
-                secret_name=f"{agent_name}-keycloak-credentials", optional=True)),
-            c.V1Volume(name="tool-credentials", secret=c.V1SecretVolumeSource(
-                secret_name=cred_secret, optional=True))],
-        extra_mounts=[c.V1VolumeMount(name="identity", mount_path="/etc/agent-identity", read_only=True),
-                      c.V1VolumeMount(name="tool-credentials", mount_path=IDENTITY_PROXY_CRED_DIR,
-                                      read_only=True)])
+                secret_name=f"{agent_name}-keycloak-credentials", optional=True))],
+        extra_mounts=[c.V1VolumeMount(name="identity", mount_path="/etc/agent-identity", read_only=True)])
     # Routes are bound at startup, so a route change must roll the pod.
     _apply_proxy_workload(agent_ns, IDENTITY_PROXY_NAME, IDENTITY_PROXY_LABELS,
                           hashlib.sha256(routes_json.encode()).hexdigest()[:16], pod_spec,

@@ -7,15 +7,6 @@
 mcp_servers_wait_timeout: "5m0s"
 mcp_servers_register_retries: 30
 
-# Optional Secret (key `token`) in the operator namespace: the GitHub token for agents without their own.
-# checkov:skip=CKV_SECRET_6: a Secret name, not a value
-mcp_servers_github_token_secret: "mcp-github-token"
-
-_mcp_proxy_env:
-  - {name: HTTP_PROXY, value: "{{ http_proxy | default('') }}"}
-  - {name: HTTPS_PROXY, value: "{{ https_proxy | default('') }}"}
-  - {name: NO_PROXY, value: "{{ no_proxy | default('') }}"}
-
 # One release per entry: mcp-<name>-server running /code/mcp/<script>, registered as Tool <name>
 # with audience mcp-<name>. Each server also gets the Keycloak settings.
 mcp_servers:
@@ -29,10 +20,3 @@ mcp_servers:
         valueFrom: {secretKeyRef: {name: "{{ claw_runtime_secret }}", key: pgvector-dsn}}
       - {name: EMBEDDING_URL, value: "{{ claw_embedding_base_url }}"}
       - {name: EMBEDDING_MODEL, value: "{{ claw_embedding_model }}"}
-  - name: github
-    script: github.py
-    tool:
-      description: GitHub issues, branches, commits and draft pull requests
-    env: >-
-      {{ [{'name': 'GITHUB_TOKEN', 'valueFrom': {'secretKeyRef': {'name': mcp_servers_github_token_secret,
-           'key': 'token', 'optional': true}}}] + _mcp_proxy_env }}

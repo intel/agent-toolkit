@@ -20,7 +20,6 @@ import urllib.request
 
 PROXY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "identity_proxy.py")
 SECRET = "s3cr3t-never-in-the-pod"
-PAT = "ghp-alice-own-pat"
 
 
 def _free_port():
@@ -126,27 +125,22 @@ def _wait_for_port(port, timeout=10.0):
 class _Proxy:
     """Fake realm + upstream + a proxy process serving `routes` ({name: route minus url})."""
 
-    def __init__(self, routes, creds=True, pat=None):
+    def __init__(self, routes, creds=True):
         self.rec = _Recorder()
         self.token_srv, self.up_srv = _serve(_TokenHandler, self.rec), _serve(_UpstreamHandler, self.rec)
         self.tmp = tempfile.TemporaryDirectory()
         self.creds = os.path.join(self.tmp.name, "creds")
-        self.cred_dir = os.path.join(self.tmp.name, "toolcreds")
         os.makedirs(self.creds)
-        os.makedirs(self.cred_dir)
         if creds:
             for k, v in {"client_id": "agent-alice-lab", "client_secret": SECRET,
                          "token_endpoint": f"http://127.0.0.1:{self.token_srv.server_port}/token"}.items():
                 self._write(os.path.join(self.creds, k), v)
-        if pat:
-            self._write(os.path.join(self.cred_dir, "github_token"), pat + "\n")
         self.ports = {name: _free_port() for name in routes}
         upstream = f"http://127.0.0.1:{self.up_srv.server_port}/sse"
         routes_path = os.path.join(self.tmp.name, "routes.json")
         self._write(routes_path, json.dumps(
             {str(self.ports[n]): {"url": upstream, **r} for n, r in routes.items()}))
-        env = dict(os.environ, ROUTES_PATH=routes_path, CREDS_DIR=self.creds,
-                   CRED_HEADER_DIR=self.cred_dir)
+        env = dict(os.environ, ROUTES_PATH=routes_path, CREDS_DIR=self.creds)
         self.proc = subprocess.Popen([sys.executable, PROXY], env=env)
         if not all(_wait_for_port(p) for p in self.ports.values()):
             self.close()
@@ -278,47 +272,21 @@ class MissingCredentialsTest(unittest.TestCase):
             p.close()
 
 
-class CredHeaderTest(unittest.TestCase):
-    """The upstream sees the PAT from this proxy's mount, whatever the pod sent."""
+class PodHeaderTest(unittest.TestCase):
+    """Nothing the pod sends to claim an identity or a credential reaches the upstream."""
 
     @classmethod
     def setUpClass(cls):
-        hdr = "X-Agent-Github-Token"
-        cls.p = _Proxy({"ok": {"credHeaders": {hdr: "github_token"}},
-                        "escape": {"credHeaders": {hdr: "../creds/client_secret"}},
-                        "missing": {"credHeaders": {hdr: "absent"}},
-                        "plain": {}}, pat=PAT)
+        cls.p = _Proxy({"plain": {"scope": "mcp-memory"}})
 
     @classmethod
     def tearDownClass(cls):
         cls.p.close()
 
-    def test_the_mounted_pat_is_injected(self):
-        self.assertEqual(self.p.post("ok", "c1")[2].get("x-agent-github-token"), PAT)
-
-    def test_a_pod_supplied_pat_is_replaced(self):
-        entry = self.p.post("ok", "c2", {"X-Agent-Github-Token": "ghp-someone-elses"})
-        self.assertEqual([v for k, v in entry[3] if k == "x-agent-github-token"], [PAT])
-
-    def test_a_pod_supplied_pat_is_dropped_where_no_route_names_one(self):
-        entry = self.p.post("plain", "c3", {"X-Agent-Github-Token": "ghp-invented"})
+    def test_a_pod_supplied_token_or_pat_is_dropped(self):
+        entry = self.p.post("plain", "c1", {"X-Agent-Github-Token": "ghp-invented", "Authorization": "Bearer forged"})
         self.assertNotIn("x-agent-github-token", entry[2])
-
-    def test_a_path_in_the_file_name_is_refused(self):
-        entry = self.p.post("escape", "c4")
-        self.assertNotIn("x-agent-github-token", entry[2])
-        self.assertNotIn(SECRET, json.dumps(entry[2]))
-
-    def test_a_missing_file_leaves_the_header_absent(self):
-        self.assertNotIn("x-agent-github-token", self.p.post("missing", "c5")[2])
-
-    def test_a_rotated_secret_takes_effect_without_a_restart(self):
-        path = os.path.join(self.p.cred_dir, "github_token")
-        _Proxy._write(path, "ghp-rotated")
-        try:
-            self.assertEqual(self.p.post("ok", "c6")[2].get("x-agent-github-token"), "ghp-rotated")
-        finally:
-            _Proxy._write(path, PAT + "\n")
+        self.assertEqual([v for k, v in entry[3] if k == "authorization"], ["Bearer tok-mcp-memory"])
 
 
 class NoRoutesTest(unittest.TestCase):

@@ -21,7 +21,7 @@ import {
 } from "./lib/security/scopes.js";
 import {
   listAgentsForUser, listAllAgents, createAgent, deleteAgent, setDesiredState, patchAgentCapabilities,
-  updateAgentModel, updateAgentGithubToken, getAgentProvisioning, listGrantsForAgent, createGrant, revokeGrant,
+  updateAgentModel, getAgentProvisioning, listGrantsForAgent, createGrant, revokeGrant,
   listRegisteredTools, resourceVersionOf, HARNESSES, type ModelFields,
   validateUsername, listConnections, connectionTools, createConnection, updateConnection, deleteConnection,
   validateConnectionName, validateServer, checkConnection,
@@ -285,7 +285,6 @@ app.post("/api/agents", requireRole(ROLE_EDITOR), requireScope(SCOPE_WRITE), aud
     toolsDeny: strList(body.toolsDeny),
     workspace: sanitizeWorkspace(body.workspace),
     webFetchAllowlist: normalizeWebFetchAllowlist(body.webFetchAllowlist),
-    githubToken: str(body.githubToken) || undefined,
     runtime: str(body.runtime) || undefined,
     model: modelOf(body) && { ...modelOf(body), apiKey: typeof body.model?.apiKey === "string" ? body.model.apiKey : undefined },
   });
@@ -325,17 +324,14 @@ app.patch("/api/agents/:ns/:name", requireRole(ROLE_EDITOR), requireScope(SCOPE_
   };
   const model = modelOf(body);
   const modelApiKey = typeof body.modelApiKey === "string" && body.modelApiKey ? body.modelApiKey : undefined;
-  const githubToken = typeof body.githubToken === "string" && body.githubToken ? body.githubToken : undefined;
-  const clearGithubToken = body.clearGithubToken === true;
   const hasCaps = Object.values(caps).some((v) => v !== undefined);
-  if (!hasCaps && !model && !modelApiKey && !githubToken && !clearGithubToken) {
-    throw new HttpError(400, "provide skills, tools, toolsDeny, workspace, webFetchAllowlist, model, modelApiKey, githubToken or clearGithubToken");
+  if (!hasCaps && !model && !modelApiKey) {
+    throw new HttpError(400, "provide skills, tools, toolsDeny, workspace, webFetchAllowlist, model or modelApiKey");
   }
   if (caps.skills) assertSkillsEntitled(requireCtx(req), caps.skills, await entitledTools("agent.update"));
   let updated: any;
   if (hasCaps) rv = resourceVersionOf(updated = await patchAgentCapabilities(ns, name, caps, rv)) || rv;
   if (model || modelApiKey) rv = resourceVersionOf(updated = await updateAgentModel(ns, name, model || {}, modelApiKey, rv)) || rv;
-  if (githubToken || clearGithubToken) updated = await updateAgentGithubToken(ns, name, githubToken, rv);
   setETag(res, updated);
   res.json({ agent: updated });
 }));

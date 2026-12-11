@@ -11,9 +11,8 @@ import GatewayModelPicker, { type ModelChoice } from "@/components/GatewayModelP
 import { cn } from "@/lib/utils";
 import Field from "@/components/Field";
 import FileDrop from "@/components/FileDrop";
-import SecretInput from "@/components/SecretInput";
 import WebFetchAllowlist, {
-  WEB_FETCH_HINT, MODEL_HINT, GITHUB_TOKEN_HINT, TOOLS_DENY_HINT, WORKSPACE_HINT,
+  WEB_FETCH_HINT, MODEL_HINT, TOOLS_DENY_HINT, WORKSPACE_HINT,
 } from "@/components/WebFetchAllowlist";
 import InfoTip from "@/components/InfoTip";
 import ConnectionNote from "@/components/ConnectionNote";
@@ -30,9 +29,6 @@ const ALL_SKILLS = [
   "diagram-maker",
   "canvas",
 ];
-
-// The one tool with a per-agent credential (spec.githubTokenSecretRef).
-const GITHUB_SKILL = "github";
 
 // OpenShell workspace names (the agent namespace, agent-<username>-<name>) are at most 19 characters.
 const OPENSHELL_MAX_NAMESPACE = 19;
@@ -72,8 +68,6 @@ export default function NewAgentPage() {
   const [workspace, setWorkspace] = useState<Record<string, string>>({});
   // Domains web_fetch may reach; empty means none.
   const [webFetchAllowlist, setWebFetchAllowlist] = useState<string[]>([]);
-  // The agent's own GitHub token, only while the github tool is selected.
-  const [ghToken, setGhToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const me = useMe();
@@ -90,8 +84,6 @@ export default function NewAgentPage() {
 
   function toggleSkill(s: string) {
     setSkills((cur) => (cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s]));
-    // Dropping the github tool drops its token too.
-    if (s === GITHUB_SKILL && skills.includes(s)) setGhToken("");
   }
 
   function addToolsDeny() {
@@ -124,7 +116,6 @@ export default function NewAgentPage() {
         // The API makes the signed-in user the owner.
         body: JSON.stringify({
           name, skills, runtime: harness,
-          ...(skills.includes(GITHUB_SKILL) && ghToken.trim() ? { githubToken: ghToken.trim() } : {}),
           ...(toolsDeny.length ? { toolsDeny } : {}),
           ...(webFetchAllowlist.length ? { webFetchAllowlist } : {}),
           ...(Object.keys(workspace).length ? { workspace } : {}),
@@ -225,21 +216,6 @@ export default function NewAgentPage() {
                 ))}
               </div>
               <ConnectionNote tools={mcpTools} selected={skills} />
-              {skills.includes(GITHUB_SKILL) && (
-                <div className="mt-3 rounded-md border border-border bg-muted/30 px-3 py-3">
-                  <div className="mb-1.5 flex items-center">
-                    <Label htmlFor="gh-token" className="mb-0">GitHub PAT (optional)</Label>
-                    <InfoTip>{GITHUB_TOKEN_HINT}</InfoTip>
-                  </div>
-                  <SecretInput
-                    id="gh-token"
-                    value={ghToken}
-                    onChange={setGhToken}
-                    placeholder="ghp_… / github_pat_… — blank uses the shared cluster-wide token"
-                    className="mt-1"
-                  />
-                </div>
-              )}
             </div>
 
             <Field
@@ -256,7 +232,7 @@ export default function NewAgentPage() {
               </div>
               <div className="mt-2 flex gap-2">
                 <Input
-                  type="text" placeholder="github__list_issues, github__create_branch, exec" value={tdInput}
+                  type="text" placeholder="<server>__merge_pull_request, <server>__update_pull_request, exec" value={tdInput}
                   onChange={(e) => setTdInput(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addToolsDeny(); } }}
                   className="flex-1"

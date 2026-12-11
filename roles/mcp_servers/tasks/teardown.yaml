@@ -15,4 +15,4 @@
     label: "{{ item.name }}"
 
 - name: "mcp_servers | teardown | Remove what earlier installs left"
-  ansible.builtin.include_tasks: remove_sandbox.yaml
+  ansible.builtin.include_tasks: remove_retired.yaml

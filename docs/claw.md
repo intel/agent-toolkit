@@ -25,7 +25,7 @@ output, follow [claw-e2e.md](claw-e2e.md).
 |---|---|---|
 | `openshell` | [NVIDIA OpenShell](openshell.md) on Agent Sandbox: the gateway that runs every agent's sandbox | `openshell-system` |
 | `agent_operator` | The `Agent` and `Tool` CRDs (`intel-stack.io/v1alpha1`) and the agent operator, which turns each `Agent` into an OpenClaw agent in an OpenShell sandbox | `agent-operator-system` |
-| `mcp_servers` | The MCP servers agents call, each registered as a `Tool`: `memory` (long-term memory on pgvector) and `github` | `agent-operator-system` |
+| `mcp_servers` | The MCP servers agents call, each registered as a `Tool`: `memory` (long-term memory on pgvector). GitHub and other remote servers are added as connections ([Tools](#tools)) | `agent-operator-system` |
 | `agent_backend` | The REST API at `https://agents.<base_domain_name>/api`, the `AgentGrant` resource for sharing, realm roles and scopes, the sign-in for browsers, and an API client for scripts | `agent-operator-system` |
 | `agent_console` | The browser console at `https://agents.<base_domain_name>/` | `agent-operator-system` |
 
@@ -119,7 +119,6 @@ automatically. The chat walkthrough is in [claw-e2e.md](claw-e2e.md#create-an-ag
 | `workspace` | Files seeded into the agent's workspace, keyed by relative path |
 | `model` | Per-agent model: a gateway (`provider`) and one of its models (`id`, `name`, `contextWindow`); see [Context size](#context-size). `baseUrl` is not supported |
 | `modelSecretRef` | Not supported: the model gateway holds the key |
-| `githubTokenSecretRef` | Secret in the agent namespace with key `token`: the agent's own GitHub PAT |
 | `webFetchAllowlist` | Domains the agent may reach on ports 80 and 443, subdomains included at any depth; only domains such as `github.com`: the API refuses `*`, `*.com`, IPs and URLs, as OpenShell reaches only the sites its policy names; empty (default) allows none |
 | `toolsDeny` | Tool names or globs the agent may not call |
 
@@ -239,14 +238,15 @@ How it works:
 its policy. There is no separate code-execution server: the `sandbox` MCP server of earlier
 releases, and its `claw-agent-pool` pool, are removed on upgrade.
 
-**GitHub** (skill `github`): issues, branches, commits and pull requests. Pull requests always
-open as drafts; only `mark_pr_ready` makes one ready for review. Calls use the agent's own PAT
-(`spec.githubTokenSecretRef`), which only its identity proxy can read, else a shared token:
-
-```bash
-kubectl -n agent-operator-system create secret generic mcp-github-token --from-literal=token=<redacted>
-kubectl -n agent-operator-system rollout restart deploy/mcp-github-server
-```
+**GitHub** is a remote MCP server like any other ([Tools](#tools)): GitHub's own
+(`https://api.githubcopilot.com/mcp/`), or a GitHub Enterprise Server's. Each user adds it on the
+**Connections** page with their own token, or an administrator registers it once with a shared
+one (`credentials.secretRef`); the agent sees only a placeholder. The platform no longer runs
+its own GitHub server: the `github` server of earlier releases is removed on upgrade, and the
+`mcp-github-token` Secret it read can be deleted. To keep agents from marking pull requests
+ready or merging them, deny those tools (`spec.toolsDeny`, for example
+`<server>__update_pull_request` and `<server>__merge_pull_request`) and ask for drafts in the
+agent's instructions: GitHub's server does not force drafts itself.
 
 **Web.** The agent's sandbox policy allows each domain in `spec.webFetchAllowlist`, and its
 subdomains, on ports 80 and 443; every other host is refused. An allowlist edit applies to the
@@ -450,7 +450,6 @@ in the role defaults ([`agent_operator`](../roles/agent_operator/defaults/main.y
 | `claw_openshell_agent_keys` | `true` | A LiteLLM key per agent, owned by its user (usage per agent and user); `false` shares one key |
 | `claw_openshell_agent_tpm_limit`, `claw_openshell_agent_rpm_limit`, `claw_openshell_user_tpm_limit`, `claw_openshell_user_rpm_limit` | `0` | LiteLLM tokens and requests per minute, per agent key and per user; `0` = no limit. Dollar budgets need model prices set in LiteLLM |
 | `claw_openshell_ai_gateway_enabled` | `true` | Offer agents the Envoy AI Gateway as well as the GenAI Gateway (LiteLLM). The AI Gateway skips LiteLLM's budgets and guardrail |
-| `mcp_servers_github_token_secret` | `mcp-github-token` | Secret (key `token`) with the shared GitHub token |
 | `claw_console_hostname` | `agents.<base_domain_name>` | Host of the console, the REST API and the agent dashboards |
 | `claw_console_enabled` | `true` | Browser sign-in and per-agent dashboard routes; `false` leaves only the API |
 | `agent_console_grafana_url` | empty | Grafana link shown to admins in the console |
@@ -493,9 +492,8 @@ in the role defaults ([`agent_operator`](../roles/agent_operator/defaults/main.y
   platform gateway may call that relay.
 - **Egress.** Every connection the agent opens is checked by its sandbox's supervisor against
   the agent's policy: its identity proxy, its model gateway, its allowlist and PyPI. The model
-  key stays with the supervisor. The GitHub server never returns or logs a token, and opens
-  pull requests only as drafts.
-- **Credentials.** Model keys and GitHub tokens are referenced by Secret name; they are never
+  key, and every remote MCP server's keys, stay with the supervisor.
+- **Credentials.** Model keys and connection keys are referenced by Secret name; they are never
   written into the `Agent` or the sandbox. The cluster's default model key is never sent to an
   endpoint an agent chose itself.
 - **Least privilege.** The operator cannot list Secrets and holds no exec: workspace files are
@@ -564,7 +562,7 @@ kubectl delete namespace openclaw-operator-system
 | Agent answers but never calls `memory_read` / `memory_write` | Small models call tools unreliably | Name the tool in the request, or use a larger model |
 | The agent cannot reach a website | The domain is not allowlisted; the sandbox refuses it | Add it to `spec.webFetchAllowlist` |
 | Agent `Failed`: `the claw runtime was removed` | The agent was made with `runtime: claw` by an earlier release | Delete it and create it again ([Upgrading](#upgrading-from-the-claw-runtime)) |
-| GitHub tools answer `no GitHub token` | Neither the agent's PAT nor the shared token is set | Set `githubTokenSecretRef`, or create `mcp-github-token` |
+| An agent has no GitHub tools | Its connection is missing, not Working, or not ticked on the agent | Check the Connections page, then the agent's MCP server tools |
 | Console or dashboard loops back to the sign-in page | The browser blocks the gateway's cookies, or the clock is off | Allow cookies for the agents host; check the nodes' time |
 | Dashboard answers `403 RBAC: access denied` | The user neither owns the agent nor holds a live `converse` grant | Ask the owner for a grant |
 | API answers `401 … not issued for this API` | The token lacks audience `agent-backend` | Use `agent-api`, or add an audience mapper to your client |

@@ -1,9 +1,19 @@
 ---
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-# The sandbox MCP server, its agent-sandbox pool and the operator's claim grant, left by installs
-# before every agent ran in an OpenShell sandbox, which runs the agent's code itself. Removing
-# the release removes its Tool, and the operator unwires it from every agent.
+# Servers earlier installs left. Removing a release removes its Tool, and the operator unwires
+# it from every agent.
+# - The sandbox MCP server, its agent-sandbox pool and the operator's claim grant: every agent
+#   now runs in an OpenShell sandbox, which runs the agent's code itself.
+# - The GitHub MCP server: agents use a GitHub MCP server through a connection (each user's own
+#   token, or one an administrator registers), so the platform no longer runs its own.
+
+- name: "mcp_servers | Remove the old GitHub server"
+  kubernetes.core.helm:
+    name: mcp-github-server
+    release_namespace: "{{ agent_operator_namespace }}"
+    state: absent
+    wait: true
 
 - name: "mcp_servers | Remove the old sandbox server"
   kubernetes.core.helm:

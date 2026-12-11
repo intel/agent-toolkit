@@ -183,7 +183,7 @@ def _ctx(name="oss", username="vkumar4", skills=("shell", "github"), allowlist=(
     return types.SimpleNamespace(
         name=name, namespace=f"agent-{username}-{name}", cr_namespace=f"user-{username}",
         owner=f"{username}@example.com", skills=list(skills), custom_tools=[], tools_deny=[],
-        github_token="ghp-own", model={}, workspace_files=files or {}, runtime="openclaw",
+        model={}, workspace_files=files or {}, runtime="openclaw",
         spec={"webFetchAllowlist": list(allowlist), "owner": {"username": username}}, logger=_Logger())
 
 
@@ -192,7 +192,7 @@ def _adapter(env=None, client=None, workspaces=None, mesh=False, litellm=None, t
     routes_applied = []
     client = client or _Client()
 
-    def apply_identity_proxy(name, ns, routes, logger, tool_credentials=None, running=True):
+    def apply_identity_proxy(name, ns, routes, logger, running=True):
         routes_applied.append(routes)
         client.proxy_running = running
 
@@ -926,13 +926,12 @@ class LifecycleTest(unittest.TestCase):
 class WiringTest(unittest.TestCase):
     """MCP servers reach identity tools only through the agent's identity proxy."""
 
-    def _wiring(self, skills=("github", "shell"), tools=None, span=16, github_token="ghp-own"):
+    def _wiring(self, skills=("github", "shell"), tools=None, span=16):
         a, *_ = _adapter()
         if tools is not None:
             a.core.tools = lambda: tools
         a.identity_proxy_port_span = span
         ctx = _ctx(skills=skills)
-        ctx.github_token = github_token
         return ctx, *a._mcp_wiring(ctx)
 
     def test_every_identity_tool_has_a_route_and_points_at_it(self):
@@ -941,9 +940,7 @@ class WiringTest(unittest.TestCase):
         for skill, server in servers.items():
             split = urllib.parse.urlsplit(server["url"])
             self.assertEqual(split.hostname, f"identity-proxy.{ctx.namespace}.svc.cluster.local")
-            self.assertEqual(routes[split.port], {"url": TOOLS[skill]["url"], "scope": f"mcp-{skill}",
-                                                  **({"credHeaders": {"X-Agent-Github-Token": "github_token"}}
-                                                     if skill == "github" else {})})
+            self.assertEqual(routes[split.port], {"url": TOOLS[skill]["url"], "scope": f"mcp-{skill}"})
             self.assertEqual(split.path, "/sse")
 
     def test_ports_are_stable_across_reconciles(self):
@@ -954,17 +951,6 @@ class WiringTest(unittest.TestCase):
         self.assertEqual(len(routes), 1)
         self.assertTrue(any("exceeds" in w for w in ctx.logger.warnings))
         self.assertTrue(all("identity-proxy" in s["url"] for s in servers.values()))
-
-    def test_the_pat_is_in_neither_the_config_nor_the_route_and_only_github_names_its_file(self):
-        ctx, servers, routes = self._wiring()
-        self.assertNotIn("ghp-own", json.dumps(servers) + json.dumps(routes))
-        self.assertEqual([r["scope"] for r in routes.values() if "credHeaders" in r], ["mcp-github"])
-        self.assertEqual(oa.OpenShellAdapter._tool_credentials(ctx), {"github_token": "ghp-own"})
-
-    def test_no_pat_means_no_header_and_an_empty_secret(self):
-        ctx, _, routes = self._wiring(github_token="")
-        self.assertFalse([r for r in routes.values() if "credHeaders" in r])
-        self.assertEqual(oa.OpenShellAdapter._tool_credentials(ctx), {})
 
     def test_an_unregistered_skill_wires_nothing_and_a_tool_without_identity_is_called_directly(self):
         self.assertEqual(set(self._wiring(("github",), {"memory": TOOLS["memory"]})[1]), {"memory"})

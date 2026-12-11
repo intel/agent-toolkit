@@ -271,15 +271,6 @@ export async function updateAgentModel(namespace: string, name: string, model: M
   return updated;
 }
 
-// No token clears the reference, so the agent falls back to the shared GitHub token.
-export async function updateAgentGithubToken(namespace: string, name: string, token?: string, rv?: string) {
-  const backendNs = await backendNamespaceOf(namespace, name);
-  const ref = token ? await writeAgentSecret(backendNs, name, `${name}-github-token`, { token }) : "";
-  const updated = await patchAgent(namespace, name, { githubTokenSecretRef: ref }, rv, "github token");
-  await pruneAgentSecrets(backendNs, name, `${name}-github-token`, ref);
-  return updated;
-}
-
 // ── Create ─────────────────────────────────────────────────────────────────
 export interface CreateAgentInput {
   name: string;
@@ -290,7 +281,6 @@ export interface CreateAgentInput {
   toolsDeny?: string[];
   workspace?: Record<string, string>;
   webFetchAllowlist?: string[];
-  githubToken?: string;
   model?: ModelFields & { apiKey?: string };
   runtime?: string;       // the harness, one of HARNESSES; DEFAULT_HARNESS when unset
   requestId?: string;     // joins operator logs to this request and its audit row
@@ -383,15 +373,10 @@ export async function createAgent(input: CreateAgentInput): Promise<any> {
   };
   if (input.model && Object.keys(modelSpecOf(input.model)).length) spec.model = modelSpecOf(input.model);
   // Secrets first, in the agent namespace, so the operator's first render already has them.
-  if (input.model?.apiKey || input.githubToken) {
+  if (input.model?.apiKey) {
     const backendNs = agentNamespace(username, input.name);
     await ensureNamespace(backendNs, { "intel-stack.io/agent": input.name, "app.kubernetes.io/managed-by": "agent-operator" });
-    if (input.model?.apiKey) {
-      spec.modelSecretRef = await writeAgentSecret(backendNs, input.name, `${input.name}-model-credentials`, { apiKey: input.model.apiKey });
-    }
-    if (input.githubToken) {
-      spec.githubTokenSecretRef = await writeAgentSecret(backendNs, input.name, `${input.name}-github-token`, { token: input.githubToken });
-    }
+    spec.modelSecretRef = await writeAgentSecret(backendNs, input.name, `${input.name}-model-credentials`, { apiKey: input.model.apiKey });
   }
   const body = {
     apiVersion: `${GROUP}/${VERSION}`,

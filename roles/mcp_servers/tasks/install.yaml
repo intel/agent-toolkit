@@ -14,7 +14,7 @@
   ansible.builtin.include_tasks: select.yaml
 
 - name: "mcp_servers | Remove what earlier installs left"
-  ansible.builtin.include_tasks: remove_sandbox.yaml
+  ansible.builtin.include_tasks: remove_retired.yaml
 
 # Same source hash as the operator build, so this only resolves the pinned digest.
 - name: "mcp_servers | Resolve the image"
@@ -67,4 +67,3 @@
   ansible.builtin.debug:
     msg:
       - "MCP servers in '{{ agent_operator_namespace }}': {{ _mcp_selected | map(attribute='name') | join(', ') }}"
-      - "GitHub: agents use their own githubTokenSecretRef, else Secret '{{ mcp_servers_github_token_secret }}' (key token)"

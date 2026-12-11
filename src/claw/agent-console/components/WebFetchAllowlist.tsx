@@ -16,10 +16,7 @@ export const WEB_FETCH_HINT =
 export const MODEL_HINT =
   "A gateway and one of the models it serves now. GenAI Gateway (LiteLLM) adds budgets and the " +
   "safety filter; AI Gateway goes to the model directly.";
-export const GITHUB_TOKEN_HINT =
-  "Optional: a GitHub token for this agent only. Blank uses the shared token. It is stored as a " +
-  "secret and never shown again.";
-export const TOOLS_DENY_HINT = "Tool names or patterns the agent may not call, e.g. github__list_issues or github__*.";
+export const TOOLS_DENY_HINT = "Tool names or patterns the agent may not call, e.g. <server>__merge_pull_request, <server>__* (all of that server's tools) or exec.";
 export const WORKSPACE_HINT = "A folder of files the agent starts with, e.g. AGENTS.md, SOUL.md, skills/<name>/SKILL.md.";
 
 // As the API checks: a domain of two or more labels, the last not a number. OpenShell refuses

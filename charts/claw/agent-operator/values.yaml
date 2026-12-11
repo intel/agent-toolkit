@@ -17,7 +17,7 @@ keycloak:
   realm: agent-toolkit
   # Existing Secret with keys client-id and client-secret (service account with manage-clients).
   credentialsSecret: agent-operator-keycloak
-  mcpAudiences: mcp-memory,mcp-github
+  mcpAudiences: mcp-memory
   # The realm's public issuer (https://keycloak.<domain>/realms/<realm>), for the gateway routes.
   issuer: ""
 

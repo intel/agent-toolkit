@@ -26,9 +26,6 @@ import urllib.request
 import harness as harnesses
 
 IDENTITY_PROXY_SERVICE = "identity-proxy"
-# The agent's own GitHub PAT: header the GitHub MCP server reads, file the identity proxy reads.
-GITHUB_TOKEN_HEADER = "X-Agent-Github-Token"
-GITHUB_TOKEN_CRED_FILE = "github_token"
 # A remote MCP server's keys (a Tool's credentials) never enter the
 # sandbox: an OpenShell provider holds them, the sandbox sees placeholders, and the supervisor
 # puts each in its header of requests to that server's host only.
@@ -367,7 +364,6 @@ class OpenShellAdapter:
         _, routes = self._mcp_wiring(ctx)
         # The proxy must serve the ports before the agent is told to call them.
         self.core.apply_identity_proxy(ctx.name, ctx.namespace, routes, ctx.logger,
-                                       tool_credentials=self._tool_credentials(ctx),
                                        running=_running(ctx))
         try:
             ref = self.client.get(ctx.name, workspace=ctx.namespace)
@@ -388,7 +384,6 @@ class OpenShellAdapter:
         self._sync_tool_providers(ctx, self._sandbox(ctx))
         _, routes = self._mcp_wiring(ctx)
         self.core.apply_identity_proxy(ctx.name, ctx.namespace, routes, ctx.logger,
-                                       tool_credentials=self._tool_credentials(ctx),
                                        running=_running(ctx))
         self.update_policy(ctx)
         self._write(ctx, self.harness(ctx).config_path, self._config_json(ctx))
@@ -892,11 +887,6 @@ class OpenShellAdapter:
 
     # ── Sandbox ──────────────────────────────────────────────────────────────
     @staticmethod
-    def _tool_credentials(ctx):
-        """{file: value} for the identity proxy's Secret; empty clears a revoked PAT."""
-        return {GITHUB_TOKEN_CRED_FILE: ctx.github_token} if ctx.github_token else {}
-
-    @staticmethod
     def _requested_tools(ctx, registry):
         return requested_tools(ctx.skills, ((ctx.spec or {}).get("owner") or {}).get("username"), registry)
 
@@ -952,8 +942,6 @@ class OpenShellAdapter:
             port = self.identity_proxy_port_base + i
             upstream = urllib.parse.urlsplit(servers[skill]["url"])
             routes[port] = {"url": servers[skill]["url"], "scope": identity_scopes[skill]}
-            if skill == "github" and ctx.github_token:
-                routes[port]["credHeaders"] = {GITHUB_TOKEN_HEADER: GITHUB_TOKEN_CRED_FILE}
             servers[skill]["url"] = urllib.parse.urlunsplit((
                 "http", f"{IDENTITY_PROXY_SERVICE}.{ctx.namespace}.svc.cluster.local:{port}",
                 upstream.path, upstream.query, ""))

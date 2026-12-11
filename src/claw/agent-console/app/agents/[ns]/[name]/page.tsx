@@ -6,10 +6,9 @@ import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { dirToWorkspace, workspaceSummary } from "@/lib/workspace";
 import FileDrop from "@/components/FileDrop";
-import SecretInput from "@/components/SecretInput";
 import Gated from "@/components/Gated";
 import WebFetchAllowlist, {
-  WEB_FETCH_HINT, MODEL_HINT, GITHUB_TOKEN_HINT, TOOLS_DENY_HINT, WORKSPACE_HINT,
+  WEB_FETCH_HINT, MODEL_HINT, TOOLS_DENY_HINT, WORKSPACE_HINT,
 } from "@/components/WebFetchAllowlist";
 import InfoTip from "@/components/InfoTip";
 import ConnectionNote from "@/components/ConnectionNote";
@@ -342,10 +341,6 @@ export default function AgentDetail() {
         <ToolsDenyEditor ns={ns} name={name} toolsDeny={spec.toolsDeny || []} reload={load} />
       )}
 
-      {isOwner && (spec.skills || []).includes("github") && (
-        <GithubTokenEditor ns={ns} name={name} githubTokenSecretRef={spec.githubTokenSecretRef} reload={load} />
-      )}
-
       {isOwner && (
         <WebFetchAllowlistEditor ns={ns} name={name} webFetchAllowlist={spec.webFetchAllowlist || []} reload={load} />
       )}
@@ -417,80 +412,6 @@ function ModelEditor({
         </CardContent>
         <CardFooter>
           <Button disabled={busy || !choice || unchanged} onClick={save}>{busy ? "Saving…" : "Save model"}</Button>
-        </CardFooter>
-      </Card>
-    </section>
-  );
-}
-
-function GithubTokenEditor({
-  ns, name, githubTokenSecretRef, reload,
-}: {
-  ns: string; name: string; githubTokenSecretRef?: string; reload: () => void;
-}) {
-  const [token, setToken] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [msg, setMsg] = useState("");
-
-  async function save() {
-    if (!token) return;
-    setBusy(true); setError(""); setMsg("");
-    try {
-      const res = await fetch(`/api/agents/${ns}/${name}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ githubToken: token }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
-      setMsg("Saved — this agent now uses its own GitHub token.");
-      setToken("");
-      reload();
-    } catch (e: any) {
-      setError(String(e?.message ?? e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function clear() {
-    if (!confirm("Clear this agent's own GitHub token? It will fall back to the shared cluster-wide token.")) return;
-    setBusy(true); setError(""); setMsg("");
-    try {
-      const res = await fetch(`/api/agents/${ns}/${name}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clearGithubToken: true }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
-      setMsg("Cleared — this agent now uses the shared cluster-wide GitHub token.");
-      reload();
-    } catch (e: any) {
-      setError(String(e?.message ?? e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <section className="space-y-2">
-      <div>
-        <h2 className="text-base font-semibold">GitHub token<InfoTip>{GITHUB_TOKEN_HINT}</InfoTip></h2>
-      </div>
-      <ErrorBanner error={error} />
-      <SuccessNote msg={msg} />
-      <Card>
-        <CardContent className="pt-4">
-          <Label htmlFor="gh-token">Personal access token</Label>
-          <SecretInput id="gh-token" value={token} onChange={setToken}
-            placeholder={githubTokenSecretRef ? "leave blank to keep the current token" : "using shared cluster-wide token"} />
-          {githubTokenSecretRef && <p className="mt-1 text-xs text-muted-foreground">Current token secret: {githubTokenSecretRef}</p>}
-        </CardContent>
-        <CardFooter>
-          <Button disabled={busy || !token} onClick={save}>{busy ? "Saving…" : "Save token"}</Button>
-          {githubTokenSecretRef && <Button variant="destructive" disabled={busy} onClick={clear}>Clear (use shared token)</Button>}
         </CardFooter>
       </Card>
     </section>
@@ -735,7 +656,7 @@ function ToolsDenyEditor({
           )}
           <div className="mt-2 flex gap-2">
             <Input
-              type="text" placeholder="github__list_issues, github__create_branch, exec" value={t}
+              type="text" placeholder="<server>__merge_pull_request, <server>__update_pull_request, exec" value={t}
               onChange={(e) => setT(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addTool(); } }}
               className="flex-1"

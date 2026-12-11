@@ -101,11 +101,6 @@ spec:
                   description: >-
                     Not supported: the cluster's model gateway holds the key (Secret in the agent
                     namespace holding key `apiKey`).
-                githubTokenSecretRef:
-                  type: string
-                  description: >-
-                    Secret in the agent namespace holding key `token`, a GitHub PAT for this
-                    agent only. Rotate by pointing this at a new Secret.
                 skills:
                   type: array
                   description: Capabilities, e.g. shell, read_file, github.
