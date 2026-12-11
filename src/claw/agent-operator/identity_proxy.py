@@ -31,7 +31,7 @@ _HOP_BY_HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authoriz
                "te", "trailer", "transfer-encoding", "upgrade", "content-length", "host"}
 # Anything the pod could send to assert identity or a credential; always removed.
 _STRIPPED_REQUEST_HEADERS = {"authorization", "x-agent-client-id", "x-agent-client-secret",
-                             "x-agent-token-endpoint", "x-agent-github-token"}
+                             "x-agent-token-endpoint"}
 
 
 def _read_file(directory, name):

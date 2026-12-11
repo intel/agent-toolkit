@@ -17,7 +17,7 @@ from harness import OpenClawHarness as OC
 TOOLS = {
     "memory": {"url": "http://mcp-memory-server.agent-operator-system.svc.cluster.local:8000/sse",
                "requiresIdentity": True, "alwaysOn": True, "aliases": []},
-    "github": {"url": "http://mcp-github-server.agent-operator-system.svc.cluster.local:8000/sse",
+    "tickets": {"url": "http://mcp-tickets-server.agent-operator-system.svc.cluster.local:8000/sse",
                "requiresIdentity": True, "alwaysOn": False, "aliases": []},
 }
 KEY = "sk-cluster-key"
@@ -179,7 +179,7 @@ class _Workspaces:
         self.deleted = True
 
 
-def _ctx(name="oss", username="vkumar4", skills=("shell", "github"), allowlist=(), files=None):
+def _ctx(name="oss", username="vkumar4", skills=("shell", "tickets"), allowlist=(), files=None):
     return types.SimpleNamespace(
         name=name, namespace=f"agent-{username}-{name}", cr_namespace=f"user-{username}",
         owner=f"{username}@example.com", skills=list(skills), custom_tools=[], tools_deny=[],
@@ -223,7 +223,7 @@ class PolicyTest(unittest.TestCase):
         a, *_ = _adapter()
         ctx = _ctx()
         servers, routes = a._mcp_wiring(ctx)
-        self.assertEqual({r["scope"] for r in routes.values()}, {"mcp-github", "mcp-memory"})
+        self.assertEqual({r["scope"] for r in routes.values()}, {"mcp-tickets", "mcp-memory"})
         proxy = _rules(a, ctx)["network_policies"]["identity_proxy"]
         self.assertEqual([e["port"] for e in proxy["endpoints"]], sorted(routes))
         self.assertTrue(all(e["host"] == "identity-proxy.agent-vkumar4-oss.svc.cluster.local"
@@ -263,7 +263,7 @@ class PolicyTest(unittest.TestCase):
 class ConfigTest(unittest.TestCase):
     def setUp(self):
         a, *_ = _adapter()
-        self.cfg = json.loads(a._config_json(_ctx(skills=["github"])))
+        self.cfg = json.loads(a._config_json(_ctx(skills=["tickets"])))
 
     def test_users_come_only_through_the_loopback_relay(self):
         gw = self.cfg["gateway"]
@@ -481,7 +481,7 @@ class AgentKeyTest(unittest.TestCase):
 class ModelGatewayTest(unittest.TestCase):
     def _config(self, model, env=None):
         a, *_ = _adapter(env)
-        ctx = _ctx(skills=["github"])
+        ctx = _ctx(skills=["tickets"])
         ctx.model = model
         return a, ctx, json.loads(a._config_json(ctx))
 
@@ -655,7 +655,7 @@ class WithoutLiteLLMTest(unittest.TestCase):
 
     def _agent(self, model=None, env=None):
         a, client, k8s, _ = _adapter({**NO_LITELLM, **(env or {})})
-        ctx = _ctx(skills=["github"])
+        ctx = _ctx(skills=["tickets"])
         ctx.model = model or {}
         return a, client, k8s, ctx
 
@@ -926,7 +926,7 @@ class LifecycleTest(unittest.TestCase):
 class WiringTest(unittest.TestCase):
     """MCP servers reach identity tools only through the agent's identity proxy."""
 
-    def _wiring(self, skills=("github", "shell"), tools=None, span=16):
+    def _wiring(self, skills=("tickets", "shell"), tools=None, span=16):
         a, *_ = _adapter()
         if tools is not None:
             a.core.tools = lambda: tools
@@ -936,7 +936,7 @@ class WiringTest(unittest.TestCase):
 
     def test_every_identity_tool_has_a_route_and_points_at_it(self):
         ctx, servers, routes = self._wiring()
-        self.assertEqual(set(servers), {"memory", "github"})  # memory is always on
+        self.assertEqual(set(servers), {"memory", "tickets"})  # memory is always on
         for skill, server in servers.items():
             split = urllib.parse.urlsplit(server["url"])
             self.assertEqual(split.hostname, f"identity-proxy.{ctx.namespace}.svc.cluster.local")
@@ -944,7 +944,7 @@ class WiringTest(unittest.TestCase):
             self.assertEqual(split.path, "/sse")
 
     def test_ports_are_stable_across_reconciles(self):
-        self.assertEqual(self._wiring(("github", "shell"))[2], self._wiring(("shell", "github"))[2])
+        self.assertEqual(self._wiring(("tickets", "shell"))[2], self._wiring(("shell", "tickets"))[2])
 
     def test_span_overflow_omits_the_tool_instead_of_calling_it_unproxied(self):
         ctx, servers, routes = self._wiring(span=1)
@@ -953,7 +953,7 @@ class WiringTest(unittest.TestCase):
         self.assertTrue(all("identity-proxy" in s["url"] for s in servers.values()))
 
     def test_an_unregistered_skill_wires_nothing_and_a_tool_without_identity_is_called_directly(self):
-        self.assertEqual(set(self._wiring(("github",), {"memory": TOOLS["memory"]})[1]), {"memory"})
+        self.assertEqual(set(self._wiring(("tickets",), {"memory": TOOLS["memory"]})[1]), {"memory"})
         docs = {"docs": {"url": "http://docs.tools.svc:8000/sse", "requiresIdentity": False,
                          "alwaysOn": True, "aliases": []}}
         _, servers, routes = self._wiring((), docs)

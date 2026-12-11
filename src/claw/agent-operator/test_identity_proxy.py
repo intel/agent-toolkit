@@ -227,7 +227,7 @@ class IdentityProxyTest(unittest.TestCase):
         self.assertIn(b"data: 2", resp.read())
 
     def test_the_upstream_is_chosen_by_port_not_by_request(self):
-        entry = self.p.post("r", "3", {"Host": "mcp-github-server.agent-operator-system.svc.cluster.local"})
+        entry = self.p.post("r", "3", {"Host": "mcp-tickets-server.agent-operator-system.svc.cluster.local"})
         self.assertEqual(entry[2].get("authorization"), "Bearer tok-none")
 
 
@@ -235,7 +235,7 @@ class ScopeTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.p = _Proxy({"mem": {"scope": "mcp-memory"}, "sbx": {"scope": "mcp-docs"},
-                        "gh": {"scope": "mcp-github"}})
+                        "gh": {"scope": "mcp-tickets"}})
 
     @classmethod
     def tearDownClass(cls):
@@ -283,9 +283,9 @@ class PodHeaderTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.p.close()
 
-    def test_a_pod_supplied_token_or_pat_is_dropped(self):
-        entry = self.p.post("plain", "c1", {"X-Agent-Github-Token": "ghp-invented", "Authorization": "Bearer forged"})
-        self.assertNotIn("x-agent-github-token", entry[2])
+    def test_a_pod_supplied_token_or_identity_is_dropped(self):
+        entry = self.p.post("plain", "c1", {"X-Agent-Client-Id": "someone-else", "Authorization": "Bearer forged"})
+        self.assertNotIn("x-agent-client-id", entry[2])
         self.assertEqual([v for k, v in entry[3] if k == "authorization"], ["Bearer tok-mcp-memory"])
 
 
