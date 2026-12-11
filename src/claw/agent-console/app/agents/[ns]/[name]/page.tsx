@@ -6,10 +6,13 @@ import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { dirToWorkspace, workspaceSummary } from "@/lib/workspace";
 import FileDrop from "@/components/FileDrop";
-import SecretInput from "@/components/SecretInput";
 import Gated from "@/components/Gated";
-import WebFetchAllowlist, { WebFetchAllowlistHint } from "@/components/WebFetchAllowlist";
-import { useRegisteredTools } from "@/lib/useRegisteredTools";
+import WebFetchAllowlist, {
+  WEB_FETCH_HINT, MODEL_HINT, TOOLS_DENY_HINT, WORKSPACE_HINT,
+} from "@/components/WebFetchAllowlist";
+import InfoTip from "@/components/InfoTip";
+import ConnectionNote from "@/components/ConnectionNote";
+import { useRegisteredTools, toolLabel } from "@/lib/useRegisteredTools";
 import { useMe } from "@/lib/useMe";
 import { useAdminRole, askReason, breakGlassHeaders } from "@/lib/breakGlass";
 import { Button, ButtonLink } from "@/components/ui/button";
@@ -20,6 +23,7 @@ import { Label } from "@/components/ui/label";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { AlertTriangle, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
+import GatewayModelPicker, { type ModelChoice } from "@/components/GatewayModelPicker";
 
 // What a grant may confer; `converse` opens the dashboard and chat.
 const CAPS = ["view", "suspend-resume", "converse", "delete"] as const;
@@ -72,7 +76,7 @@ export default function AgentDetail() {
   const [isOwner, setIsOwner] = useState(false);
   const [caps, setCaps] = useState<string[]>([]);
   const [grants, setGrants] = useState<Grant[]>([]);
-  const [prov, setProv] = useState<{ phase: string; runtime: string; steps: any[] } | null>(null);
+  const [prov, setProv] = useState<{ phase: string; runtime: string; restarting?: boolean; steps: any[] } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const me = useMe();
@@ -185,12 +189,9 @@ export default function AgentDetail() {
         {error ? <ErrorBanner error={error} /> : <p className="text-sm text-muted-foreground">Loading…</p>}
         {/* Same 404 whether the agent is missing or not theirs; an admin may retry with a reason. */}
         {error && adminRole && !bgReason && (
-          <div className="space-y-1">
+          <div className="flex items-center">
             <Button variant="outline" onClick={readAsAdmin}>Read as {adminRole} (break-glass)</Button>
-            <p className="text-xs text-muted-foreground">
-              If this agent exists but belongs to someone else, your admin role can read it
-              with a reason. The read is audited under your name.
-            </p>
+            <InfoTip>For an agent of someone else: you give a reason, and the read is audited under your name.</InfoTip>
           </div>
         )}
         <ButtonLink variant="outline" href={"/agents"}>← Back</ButtonLink>
@@ -214,7 +215,7 @@ export default function AgentDetail() {
   const liveReason = suspended
     ? "Agent is suspended — resume it first"
     : !podReady
-      ? "Waiting for the agent's pod to be ready"
+      ? prov?.restarting ? "Agent is restarting with its new settings" : "Waiting for the agent to be ready"
       : "";
 
   return (
@@ -254,13 +255,15 @@ export default function AgentDetail() {
                     {spec.modelSecretRef && <div className="text-xs text-muted-foreground">key: {spec.modelSecretRef}</div>}
                   </>
                 ) : (
-                  <span className="text-muted-foreground">cluster default</span>
+                  <span className="text-muted-foreground">
+                    cluster default (GenAI Gateway)
+                  </span>
                 )
               }
             />
             {/* `phase`, not status.phase — the polled value, so this line and the
                 buttons below it never disagree. */}
-            <Kv k="Phase" v={`${phase}${status.suspendReason ? ` (${status.suspendReason})` : ""}`} />
+            <Kv k="Phase" v={`${prov?.restarting && !podReady ? "Restarting" : phase}${status.suspendReason ? ` (${status.suspendReason})` : ""}`} />
             <Kv k="Desired" v={spec.desiredState || "Running"} />
             <Kv k="Memory" v={status.memoryRef || "—"} />
             <Kv k="Backend" v={status.backendRef ? `${status.backendRef.kind}/${status.backendRef.name}` : "—"} />
@@ -297,8 +300,7 @@ export default function AgentDetail() {
 
       <section className="space-y-2">
         <div>
-          <h2 className="text-base font-semibold">Provisioning workflow</h2>
-          <p className="text-xs text-muted-foreground">Live status of each component the operator provisions (polls every 4s).</p>
+          <h2 className="text-base font-semibold">Provisioning workflow<InfoTip>Live status of each part of the agent, refreshed every 4 seconds.</InfoTip></h2>
         </div>
         <Card>
           <CardContent className="pt-4">
@@ -329,9 +331,7 @@ export default function AgentDetail() {
         </Card>
       </section>
 
-      {isOwner && (
-        <ModelEditor ns={ns} name={name} model={spec.model || {}} modelSecretRef={spec.modelSecretRef} reload={load} />
-      )}
+      {isOwner && <ModelEditor ns={ns} name={name} model={spec.model || {}} reload={load} />}
 
       {isOwner && (
         <SkillsEditor ns={ns} name={name} skills={spec.skills || []} tools={spec.tools || []} reload={load} />
@@ -339,10 +339,6 @@ export default function AgentDetail() {
 
       {isOwner && (
         <ToolsDenyEditor ns={ns} name={name} toolsDeny={spec.toolsDeny || []} reload={load} />
-      )}
-
-      {isOwner && (spec.skills || []).includes("github") && (
-        <GithubTokenEditor ns={ns} name={name} githubTokenSecretRef={spec.githubTokenSecretRef} reload={load} />
       )}
 
       {isOwner && (
@@ -369,36 +365,32 @@ function Kv({ k, v }: { k: string; v: React.ReactNode }) {
   );
 }
 
+// An agent reaches models only through the cluster's gateways, which hold any key: the owner
+// picks a gateway and a model it serves; no base URL or key.
 function ModelEditor({
-  ns, name, model, modelSecretRef, reload,
+  ns, name, model, reload,
 }: {
-  ns: string; name: string;
-  model: { provider?: string; id?: string; name?: string; baseUrl?: string };
-  modelSecretRef?: string; reload: () => void;
+  ns: string; name: string; model: { provider?: string; id?: string; contextWindow?: number }; reload: () => void;
 }) {
-  const [provider, setProvider] = useState(model.provider || "");
-  const [id, setId] = useState(model.id || "");
-  const [dispName, setDispName] = useState(model.name || "");
-  const [baseUrl, setBaseUrl] = useState(model.baseUrl || "");
-  const [apiKey, setApiKey] = useState("");
+  const [choice, setChoice] = useState<ModelChoice | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [msg, setMsg] = useState("");
+  const unchanged = choice?.provider === model.provider && choice?.id === model.id
+    && choice?.contextWindow === model.contextWindow;
 
   async function save() {
+    if (!choice) return;
     setBusy(true); setError(""); setMsg("");
     try {
-      const body: any = { model: { provider, id, name: dispName, baseUrl } };
-      if (apiKey) body.modelApiKey = apiKey;
       const res = await fetch(`/api/agents/${ns}/${name}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ model: choice }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
-      setMsg("Saved — operator is re-provisioning the backend (pod will roll).");
-      setApiKey("");
+      setMsg("Saved — the agent restarts on the new model in a few seconds.");
       reload();
     } catch (e: any) {
       setError(String(e?.message ?? e));
@@ -410,125 +402,16 @@ function ModelEditor({
   return (
     <section className="space-y-2">
       <div>
-        <h2 className="text-base font-semibold">Model</h2>
-        <p className="text-xs text-muted-foreground">
-          Leave blank to use the cluster-default model. Changing any field re-provisions the backend
-          (pod rolls). The API key is stored in a per-agent Secret and never appears here or in the
-          agent resource.
-        </p>
-      </div>
-      <ErrorBanner error={error} />
-      <SuccessNote msg={msg} />
-      <Card>
-        <CardContent className="space-y-3 pt-4">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <Label htmlFor="m-provider">Provider</Label>
-              <Input id="m-provider" type="text" placeholder="e.g. openai, auto_router" value={provider} onChange={(e) => setProvider(e.target.value)} />
-            </div>
-            <div>
-              <Label htmlFor="m-id">Model id</Label>
-              <Input id="m-id" type="text" placeholder="e.g. smart_router" value={id} onChange={(e) => setId(e.target.value)} />
-            </div>
-          </div>
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <Label htmlFor="m-name">Display name</Label>
-              <Input id="m-name" type="text" placeholder="optional" value={dispName} onChange={(e) => setDispName(e.target.value)} />
-            </div>
-            <div className="col-span-2">
-              <Label htmlFor="m-baseurl">Base URL</Label>
-              <Input id="m-baseurl" type="text" placeholder="OpenAI-compatible; blank = default endpoint" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
-            </div>
-          </div>
-          <div>
-            <Label htmlFor="m-key">API key / token</Label>
-            <SecretInput id="m-key" value={apiKey} onChange={setApiKey}
-              placeholder={modelSecretRef ? "leave blank to keep the current key" : "no key set"} />
-            {modelSecretRef && <p className="mt-1 text-xs text-muted-foreground">Current key secret: {modelSecretRef}</p>}
-          </div>
-        </CardContent>
-        <CardFooter>
-          <Button disabled={busy} onClick={save}>{busy ? "Saving…" : "Save model"}</Button>
-        </CardFooter>
-      </Card>
-    </section>
-  );
-}
-
-function GithubTokenEditor({
-  ns, name, githubTokenSecretRef, reload,
-}: {
-  ns: string; name: string; githubTokenSecretRef?: string; reload: () => void;
-}) {
-  const [token, setToken] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [msg, setMsg] = useState("");
-
-  async function save() {
-    if (!token) return;
-    setBusy(true); setError(""); setMsg("");
-    try {
-      const res = await fetch(`/api/agents/${ns}/${name}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ githubToken: token }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
-      setMsg("Saved — this agent now uses its own GitHub token.");
-      setToken("");
-      reload();
-    } catch (e: any) {
-      setError(String(e?.message ?? e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function clear() {
-    if (!confirm("Clear this agent's own GitHub token? It will fall back to the shared cluster-wide token.")) return;
-    setBusy(true); setError(""); setMsg("");
-    try {
-      const res = await fetch(`/api/agents/${ns}/${name}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clearGithubToken: true }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
-      setMsg("Cleared — this agent now uses the shared cluster-wide GitHub token.");
-      reload();
-    } catch (e: any) {
-      setError(String(e?.message ?? e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <section className="space-y-2">
-      <div>
-        <h2 className="text-base font-semibold">GitHub token</h2>
-        <p className="text-xs text-muted-foreground">
-          Optional — give this agent its OWN GitHub PAT, distinct from every other agent&apos;s.
-          Leave unset to use the shared cluster-wide token (mcp-github-server&apos;s default). The
-          token is stored in a per-agent Secret and never appears here or in the agent resource.
-        </p>
+        <h2 className="text-base font-semibold">Model<InfoTip>{MODEL_HINT}</InfoTip></h2>
       </div>
       <ErrorBanner error={error} />
       <SuccessNote msg={msg} />
       <Card>
         <CardContent className="pt-4">
-          <Label htmlFor="gh-token">Personal access token</Label>
-          <SecretInput id="gh-token" value={token} onChange={setToken}
-            placeholder={githubTokenSecretRef ? "leave blank to keep the current token" : "using shared cluster-wide token"} />
-          {githubTokenSecretRef && <p className="mt-1 text-xs text-muted-foreground">Current token secret: {githubTokenSecretRef}</p>}
+          <GatewayModelPicker initial={model} onChange={setChoice} />
         </CardContent>
         <CardFooter>
-          <Button disabled={busy || !token} onClick={save}>{busy ? "Saving…" : "Save token"}</Button>
-          {githubTokenSecretRef && <Button variant="destructive" disabled={busy} onClick={clear}>Clear (use shared token)</Button>}
+          <Button disabled={busy || !choice || unchanged} onClick={save}>{busy ? "Saving…" : "Save model"}</Button>
         </CardFooter>
       </Card>
     </section>
@@ -587,11 +470,7 @@ function SkillsEditor({
   return (
     <section className="space-y-2">
       <div>
-        <h2 className="text-base font-semibold">Skills &amp; MCP tools</h2>
-        <p className="text-xs text-muted-foreground">
-          Edit capabilities on a running agent. Saving re-provisions the backend (the operator
-          re-renders config and rolls the pod), so changes go live.
-        </p>
+        <h2 className="text-base font-semibold">Skills &amp; MCP tools<InfoTip>Turn skills and tools on or off. Saving restarts the agent.</InfoTip></h2>
       </div>
       <ErrorBanner error={error} />
       <SuccessNote msg={msg} />
@@ -627,12 +506,14 @@ function SkillsEditor({
                   title={t.description}
                 >
                   <span>
-                    {t.skill}
+                    {toolLabel(t)}
                     {t.alwaysOn ? " (always on)" : ""}
+                    {!t.owner && t.credentials && !t.credentials.shared ? " (needs your keys)" : ""}
                   </span>
                 </CheckboxRow>
               ))}
             </div>
+            <ConnectionNote tools={mcpTools} selected={sel} />
           </div>
 
           <div>
@@ -696,8 +577,7 @@ function WebFetchAllowlistEditor({
   return (
     <section className="space-y-2">
       <div>
-        <h2 className="text-base font-semibold">web_fetch domain allowlist</h2>
-        <WebFetchAllowlistHint />
+        <h2 className="text-base font-semibold">web_fetch domain allowlist<InfoTip>{WEB_FETCH_HINT}</InfoTip></h2>
       </div>
       <ErrorBanner error={error} />
       <SuccessNote msg={msg} />
@@ -755,11 +635,7 @@ function ToolsDenyEditor({
   return (
     <section className="space-y-2">
       <div>
-        <h2 className="text-base font-semibold">Tools denied on this agent</h2>
-        <p className="text-xs text-muted-foreground">
-          Tool names or globs (e.g. <code className="rounded bg-muted px-1 py-0.5">github__list_issues</code>,{" "}
-          <code className="rounded bg-muted px-1 py-0.5">github__*</code>) this agent may not call, on top of its skills.
-        </p>
+        <h2 className="text-base font-semibold">Tools denied on this agent<InfoTip>{TOOLS_DENY_HINT}</InfoTip></h2>
       </div>
       <ErrorBanner error={error} />
       <SuccessNote msg={msg} />
@@ -780,7 +656,7 @@ function ToolsDenyEditor({
           )}
           <div className="mt-2 flex gap-2">
             <Input
-              type="text" placeholder="github__list_issues, github__create_branch, execute_python" value={t}
+              type="text" placeholder="<server>__merge_pull_request, <server>__update_pull_request, exec" value={t}
               onChange={(e) => setT(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addTool(); } }}
               className="flex-1"
@@ -844,12 +720,7 @@ function WorkspaceEditor({
   return (
     <section className="space-y-2">
       <div>
-        <h2 className="text-base font-semibold">Workspace files</h2>
-        <p className="text-xs text-muted-foreground">
-          Files seeded into the agent&apos;s OpenClaw workspace (AGENTS.md, SOUL.md, TOOLS.md,
-          skills/&lt;name&gt;/SKILL.md, projects/…). Uploading a folder replaces the current set.
-          Saving rolls the pod and re-seeds the files.
-        </p>
+        <h2 className="text-base font-semibold">Workspace files<InfoTip>{WORKSPACE_HINT} Uploading a folder replaces the current files; saving restarts the agent.</InfoTip></h2>
       </div>
       <ErrorBanner error={error} />
       <SuccessNote msg={msg} />
@@ -936,10 +807,7 @@ function SharePanel({
   return (
     <section className="space-y-2">
       <div>
-        <h2 className="text-base font-semibold">Share access</h2>
-        <p className="text-xs text-muted-foreground">
-          Give another user time-limited access. Sharing never transfers ownership.
-        </p>
+        <h2 className="text-base font-semibold">Share access<InfoTip>Give another user access for a limited time. You stay the owner.</InfoTip></h2>
       </div>
       <ErrorBanner error={error} />
 
@@ -974,16 +842,15 @@ function SharePanel({
             </div>
 
             <div>
-              <Label>Capabilities</Label>
+              <div className="mb-1.5 flex items-center">
+                <Label className="mb-0">Capabilities</Label>
+                <InfoTip><strong>converse</strong>: chat with the agent and open its dashboard. Revoking ends access within a minute.</InfoTip>
+              </div>
               <div className="flex flex-wrap gap-2">
                 {CAPS.map((c) => (
                   <CheckboxRow key={c} checked={caps.includes(c)} onChange={() => toggle(caps, setCaps, c)}>{c}</CheckboxRow>
                 ))}
               </div>
-              <p className="mt-2 text-xs text-muted-foreground">
-                <strong>converse</strong> = chat with the agent and open its dashboard. Revoking a
-                grant ends access within a minute.
-              </p>
             </div>
 
 

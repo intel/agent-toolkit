@@ -31,21 +31,24 @@ rules:
     verbs: ["get", "list", "watch"]
   # Each agent's route on the platform gateway, and its sign-in and authorization policy.
   - apiGroups: ["gateway.networking.k8s.io"]
-    resources: ["httproutes", "referencegrants"]
+    resources: ["httproutes"]
     verbs: ["get", "create", "patch", "delete"]
   - apiGroups: ["gateway.envoyproxy.io"]
     resources: ["securitypolicies", "backendtrafficpolicies"]
     verbs: ["get", "create", "patch", "delete"]
+  # Only to delete Agents of the removed claw runtime: their OpenClawInstance's finalizer is
+  # stripped, as no OpenClaw operator may be left to clear it.
   - apiGroups: ["openclaw.rocks"]
     resources: ["openclawinstances"]
-    verbs: ["get", "create", "patch", "delete"]
+    verbs: ["get", "list", "patch"]
   # kopf watches CRDs to notice API resources installed after it started.
   - apiGroups: ["apiextensions.k8s.io"]
     resources: ["customresourcedefinitions"]
     verbs: ["get", "list", "watch"]
   - apiGroups: [""]
     resources: ["namespaces"]
-    verbs: ["get", "create", "patch", "delete"]
+    # list/watch: users' own namespaces (owner-namespace label) get the backend's Secret role.
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "create", "update", "delete"]
@@ -58,21 +61,30 @@ rules:
   - apiGroups: ["apps"]
     resources: ["deployments"]
     verbs: ["get", "create", "update"]
-  # Readiness waits and config rolls; exec is bound per agent namespace (agent-ns-exec).
-  - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["get", "list", "delete"]
+  # The identity proxy has no pod while its agent is suspended.
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    verbs: ["patch"]
+  # Read-only: an agent's PodReady follows its Sandbox as it changes.
+  - apiGroups: ["agents.x-k8s.io"]
+    resources: ["sandboxes"]
+    verbs: ["list", "watch"]
   - apiGroups: ["networking.k8s.io"]
     resources: ["networkpolicies"]
     verbs: ["get", "create", "update"]
   - apiGroups: [""]
     resources: ["resourcequotas", "limitranges"]
     verbs: ["get", "create", "update"]
-  # `bind` on these ClusterRoles lets the operator grant, per agent namespace, what it does not hold.
+  # `bind` on these ClusterRoles lets the operator grant, per agent namespace, what it does not hold:
+  # the API backend's Secret access and the OpenShell gateway's workspace access.
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["clusterroles"]
     verbs: ["bind"]
-    resourceNames: ["agent-operator-agent-ns-exec", "agent-operator-agent-ns-backend"]
+    resourceNames: ["agent-operator-agent-ns-backend", "agent-operator-openshell-workspace"]
+  # The sandbox ServiceAccount in each agent namespace (its OpenShell workspace).
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    verbs: ["get", "create", "update"]
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["rolebindings"]
     verbs: ["get", "create", "update"]

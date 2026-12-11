@@ -39,9 +39,17 @@ spec:
               properties:
                 runtime:
                   type: string
-                  description: Agent runtime.
-                  enum: [claw]
-                  default: claw
+                  description: >-
+                    The harness the agent runs in its OpenShell sandbox, in the agent namespace
+                    (which may be at most 19 characters): openclaw, the only one today.
+                    openshell (the same as openclaw) and claw (removed: such an Agent is refused
+                    and can only be deleted) are kept for Agents made before. Fixed once the
+                    Agent exists.
+                  enum: [openclaw, openshell, claw]
+                  default: openclaw
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: runtime cannot be changed; delete and recreate the Agent
                 owner:
                   type: object
                   required: [principal, username]
@@ -77,15 +85,22 @@ spec:
                       type: string
                     baseUrl:
                       type: string
-                      description: OpenAI-compatible base URL.
+                      description: >-
+                        Not supported: agents reach models only through the cluster's model
+                        gateways, named by provider.
+                    contextWindow:
+                      type: integer
+                      minimum: 0
+                      description: >-
+                        The context size OpenClaw plans for, in tokens: the console sets the size
+                        the gateway reports, and the owner may lower it or set it for a model of
+                        unknown size. Capped at what the model serves; 0 or unset uses the cluster
+                        model's setting, else the served size, else 32768.
                 modelSecretRef:
                   type: string
-                  description: Secret in the agent namespace holding key `apiKey`.
-                githubTokenSecretRef:
-                  type: string
                   description: >-
-                    Secret in the agent namespace holding key `token`, a GitHub PAT for this
-                    agent only. Rotate by pointing this at a new Secret.
+                    Not supported: the cluster's model gateway holds the key (Secret in the agent
+                    namespace holding key `apiKey`).
                 skills:
                   type: array
                   description: Capabilities, e.g. shell, read_file, github.
@@ -112,8 +127,10 @@ spec:
                 webFetchAllowlist:
                   type: array
                   description: >-
-                    Domains web_fetch may reach (subdomains included); "*" allows any. Empty
-                    means no external access.
+                    Domains the agent may reach on ports 80 and 443 (subdomains included), by
+                    its sandbox's OpenShell network policy. Only domains such as github.com:
+                    OpenShell reaches only the sites its policy names, so "*" or "*.com" is
+                    skipped. Empty means no external access.
                   default: []
                   maxItems: 100
                   items:
@@ -161,6 +178,17 @@ spec:
                       type: string
                     name:
                       type: string
+                sandboxRestarts:
+                  type: object
+                  description: >-
+                    How often the operator started a sandbox OpenShell had
+                    stopped (out of memory, for example), and when last; it backs off by this.
+                  properties:
+                    count:
+                      type: integer
+                    lastStartAt:
+                      type: string
+                      format: date-time
                 conditions:
                   type: array
                   items:

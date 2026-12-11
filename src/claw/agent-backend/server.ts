@@ -21,10 +21,13 @@ import {
 } from "./lib/security/scopes.js";
 import {
   listAgentsForUser, listAllAgents, createAgent, deleteAgent, setDesiredState, patchAgentCapabilities,
-  updateAgentModel, updateAgentGithubToken, getAgentProvisioning, listGrantsForAgent, createGrant, revokeGrant,
-  listRegisteredTools, resourceVersionOf, type ModelFields,
+  updateAgentModel, getAgentProvisioning, listGrantsForAgent, createGrant, revokeGrant,
+  listRegisteredTools, resourceVersionOf, HARNESSES, type ModelFields,
+  validateUsername, listConnections, connectionTools, createConnection, updateConnection, deleteConnection,
+  validateConnectionName, validateServer, checkConnection,
 } from "./lib/k8s.js";
 import { sanitizeWorkspace, normalizeWebFetchAllowlist } from "./lib/workspace.js";
+import { listGateways } from "./lib/models.js";
 
 const PORT = Number(process.env.PORT || "3000");
 const MAX_TTL_HOURS = Number(process.env.GRANT_MAX_TTL_HOURS || "720");
@@ -145,7 +148,10 @@ const strList = (v: unknown) => (Array.isArray(v) ? v.map(String) : undefined);
 
 function modelOf(body: any): ModelFields | undefined {
   const m = body?.model;
-  return m && typeof m === "object" ? { provider: str(m.provider), id: str(m.id), name: str(m.name), baseUrl: str(m.baseUrl) } : undefined;
+  return m && typeof m === "object" ? {
+    provider: str(m.provider), id: str(m.id), name: str(m.name), baseUrl: str(m.baseUrl),
+    contextWindow: Number.isInteger(m.contextWindow) ? m.contextWindow : undefined,
+  } : undefined;
 }
 
 // ── Unauthenticated ──────────────────────────────────────────────────────────
@@ -168,13 +174,85 @@ app.get("/api/me", handled(async (req, res) => {
   const ctx = requireCtx(req);
   res.json({
     email: ctx.email, username: ctx.username || ctx.subject, isAdmin: ctx.isAdmin, roles: ctx.roles,
-    scopes: stackScopesOf(ctx), authMethod: ctx.authMethod,
+    scopes: stackScopesOf(ctx), authMethod: ctx.authMethod, runtimes: HARNESSES,
   });
 }));
 
 // The Tools this caller may use; the same check guards create and patch.
 app.get("/api/tools", requireRole(ROLE_VIEWER), requireScope(SCOPE_READ), handled(async (req, res) => {
-  res.json({ tools: filterToolsForCaller(requireCtx(req), await listRegisteredTools()) });
+  const ctx = requireCtx(req);
+  const tools = filterToolsForCaller(ctx, await listRegisteredTools());
+  // The caller's own MCP servers are offered only while their connection exists.
+  const live = tools.some((t) => t.owner) ? await connectionTools(validateUsername(ctx.username)) : new Set<string>();
+  res.json({ tools: tools.filter((t) => !t.owner || live.has(t.skill)) });
+}));
+
+// ── Connections: the caller's remote MCP servers and their keys ──────────────
+// Write-only: Secret <username>-<name> in the caller's namespace; key names are listed, values
+// never returned. An own server also gets a Tool <username>-<name> only the caller sees.
+// Is it working? A check sends the user's keys to their server, so results are kept a minute and a
+// forced re-check waits a few seconds: a page full of connections must not hammer anyone.
+const CHECK_TTL_MS = 60_000, CHECK_COOLDOWN_MS = 5_000;
+const checks = new Map<string, { at: number; result: unknown }>();
+// Saving or deleting forgets the last check: the next one uses the new keys.
+const forgetCheck = (username: string, name: string) => checks.delete(`${username}/${name}`);
+
+app.get("/api/connections", requireRole(ROLE_VIEWER), requireScope(SCOPE_READ), handled(async (req, res) => {
+  const ctx = requireCtx(req);
+  res.json({ connections: await listConnections(validateUsername(ctx.username)) });
+}));
+
+app.post("/api/connections", requireRole(ROLE_EDITOR), requireScope(SCOPE_WRITE), audited("connection.create", "connection", (req) => String(req.body?.name ?? ""), async (req, res) => {
+  const ctx = requireCtx(req);
+  req.decision = { decidedBy: "role" }; // the caller's own namespace
+  const server = req.body?.server ? validateServer(req.body.server) : undefined;
+  const name = validateConnectionName(req.body?.name, !!server);
+  const tools = filterToolsForCaller(ctx, await entitledTools("connection.create"));
+  const allowed = (skill: string) => tools.some((t) => t.skill === skill);
+  const result = await createConnection(validateUsername(ctx.username), name, req.body?.values, server, allowed);
+  forgetCheck(ctx.username, name);
+  res.status(201).json({ ok: true, ...result });
+}));
+
+app.patch("/api/connections/:name", requireRole(ROLE_EDITOR), requireScope(SCOPE_WRITE), audited("connection.update", "connection", (req) => String(req.params.name), async (req, res) => {
+  const ctx = requireCtx(req);
+  req.decision = { decidedBy: "role" };
+  const name = validateConnectionName(req.params.name, false);
+  const tools = filterToolsForCaller(ctx, await entitledTools("connection.update"));
+  const allowed = (skill: string) => tools.some((t) => t.skill === skill);
+  const result = await updateConnection(validateUsername(ctx.username), name, req.body?.values, allowed);
+  forgetCheck(ctx.username, name);
+  res.json({ ok: true, ...result });
+}));
+
+app.post("/api/connections/:name/check", requireRole(ROLE_VIEWER), requireScope(SCOPE_READ), handled(async (req, res) => {
+  const ctx = requireCtx(req);
+  const name = validateConnectionName(req.params.name, false);
+  const username = validateUsername(ctx.username);
+  const key = `${username}/${name}`, now = Date.now(), seen = checks.get(key);
+  if (seen && now - seen.at < (req.body?.force === true ? CHECK_COOLDOWN_MS : CHECK_TTL_MS)) {
+    res.json({ ...(seen.result as object), cached: true });
+    return;
+  }
+  const tools = filterToolsForCaller(ctx, await entitledTools("connection.check"));
+  const result = await checkConnection(username, name, (skill) => tools.some((t) => t.skill === skill));
+  if (checks.size > 5000) checks.clear();
+  checks.set(key, { at: now, result });
+  res.json(result);
+}));
+
+app.delete("/api/connections/:name", requireRole(ROLE_EDITOR), requireScope(SCOPE_WRITE), audited("connection.delete", "connection", (req) => String(req.params.name), async (req, res) => {
+  const ctx = requireCtx(req);
+  req.decision = { decidedBy: "role" };
+  const name = validateConnectionName(req.params.name, false);
+  const result = await deleteConnection(validateUsername(ctx.username), name);
+  forgetCheck(ctx.username, name);
+  res.json({ ok: true, ...result });
+}));
+
+// The model gateways agents may use and their chat models, for the console's pickers.
+app.get("/api/models", requireRole(ROLE_VIEWER), requireScope(SCOPE_READ), handled(async (_req, res) => {
+  res.json({ defaultModel: process.env.DEFAULT_MODEL || "", gateways: await listGateways() });
 }));
 
 // ── Agents ───────────────────────────────────────────────────────────────────
@@ -201,11 +279,13 @@ app.post("/api/agents", requireRole(ROLE_EDITOR), requireScope(SCOPE_WRITE), aud
     ownerUsername: ctx.username || undefined,
     requestId: req.requestId,
     skills,
-    tools: Array.isArray(body.tools) ? body.tools : undefined,
+    tools: Array.isArray(body.tools)
+      ? body.tools.filter((t: any) => t?.name && t?.url).map((t: any) => ({ name: String(t.name), url: String(t.url) }))
+      : undefined,
     toolsDeny: strList(body.toolsDeny),
     workspace: sanitizeWorkspace(body.workspace),
     webFetchAllowlist: normalizeWebFetchAllowlist(body.webFetchAllowlist),
-    githubToken: str(body.githubToken) || undefined,
+    runtime: str(body.runtime) || undefined,
     model: modelOf(body) && { ...modelOf(body), apiKey: typeof body.model?.apiKey === "string" ? body.model.apiKey : undefined },
   });
   const href = `${PUBLIC_API_BASE}/agents/${agent?.metadata?.namespace ?? ""}/${agent?.metadata?.name ?? ""}`;
@@ -244,17 +324,14 @@ app.patch("/api/agents/:ns/:name", requireRole(ROLE_EDITOR), requireScope(SCOPE_
   };
   const model = modelOf(body);
   const modelApiKey = typeof body.modelApiKey === "string" && body.modelApiKey ? body.modelApiKey : undefined;
-  const githubToken = typeof body.githubToken === "string" && body.githubToken ? body.githubToken : undefined;
-  const clearGithubToken = body.clearGithubToken === true;
   const hasCaps = Object.values(caps).some((v) => v !== undefined);
-  if (!hasCaps && !model && !modelApiKey && !githubToken && !clearGithubToken) {
-    throw new HttpError(400, "provide skills, tools, toolsDeny, workspace, webFetchAllowlist, model, modelApiKey, githubToken or clearGithubToken");
+  if (!hasCaps && !model && !modelApiKey) {
+    throw new HttpError(400, "provide skills, tools, toolsDeny, workspace, webFetchAllowlist, model or modelApiKey");
   }
   if (caps.skills) assertSkillsEntitled(requireCtx(req), caps.skills, await entitledTools("agent.update"));
   let updated: any;
   if (hasCaps) rv = resourceVersionOf(updated = await patchAgentCapabilities(ns, name, caps, rv)) || rv;
   if (model || modelApiKey) rv = resourceVersionOf(updated = await updateAgentModel(ns, name, model || {}, modelApiKey, rv)) || rv;
-  if (githubToken || clearGithubToken) updated = await updateAgentGithubToken(ns, name, githubToken, rv);
   setETag(res, updated);
   res.json({ agent: updated });
 }));

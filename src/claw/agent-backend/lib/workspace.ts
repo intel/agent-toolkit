@@ -19,8 +19,26 @@ export function sanitizeWorkspace(input: unknown): Record<string, string> | unde
   return out;
 }
 
-// Lowercased and trimmed; undefined (leave alone) unless an array was sent.
+// A domain of two or more labels, the last not a number: OpenShell resolves only hosts a policy
+// names and refuses "*", "**" and wildcard top-level domains, so neither every site nor "*.com".
+const DOMAIN_RE = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/** An allowlist entry as a domain, or undefined; "*.x.com" is x.com, whose subdomains come with it. */
+export function webDomain(entry: unknown): string | undefined {
+  const d = String(entry).trim().toLowerCase().replace(/\.$/, "").replace(/^\*\*?\./, "");
+  return DOMAIN_RE.test(d) ? d : undefined;
+}
+
+// Domains, deduplicated; undefined (leave alone) unless an array was sent. An entry that is no
+// domain is refused, as OpenShell would refuse the agent's whole policy over it.
 export function normalizeWebFetchAllowlist(input: unknown): string[] | undefined {
   if (!Array.isArray(input)) return undefined;
-  return input.map((d) => String(d).trim().toLowerCase()).filter(Boolean);
+  const entries = input.map((d) => String(d).trim()).filter(Boolean);
+  const bad = entries.filter((d) => !webDomain(d));
+  if (bad.length) {
+    throw Object.assign(new Error(`webFetchAllowlist: ${bad.map((d) => `'${d}'`).join(", ")} is not a domain such as `
+      + "github.com. Each domain includes its subdomains; every site ('*') or a whole top-level domain ('*.com') "
+      + "cannot be allowed"), { status: 400 });
+  }
+  return [...new Set(entries.map((d) => webDomain(d)!))];
 }

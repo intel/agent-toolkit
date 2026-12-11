@@ -5,14 +5,19 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { dirToWorkspace } from "@/lib/workspace";
-import { useRegisteredTools } from "@/lib/useRegisteredTools";
+import { useRegisteredTools, toolLabel } from "@/lib/useRegisteredTools";
+import { useMe } from "@/lib/useMe";
+import GatewayModelPicker, { type ModelChoice } from "@/components/GatewayModelPicker";
 import { cn } from "@/lib/utils";
 import Field from "@/components/Field";
 import FileDrop from "@/components/FileDrop";
-import SecretInput from "@/components/SecretInput";
-import WebFetchAllowlist, { WebFetchAllowlistHint } from "@/components/WebFetchAllowlist";
+import WebFetchAllowlist, {
+  WEB_FETCH_HINT, MODEL_HINT, TOOLS_DENY_HINT, WORKSPACE_HINT,
+} from "@/components/WebFetchAllowlist";
+import InfoTip from "@/components/InfoTip";
+import ConnectionNote from "@/components/ConnectionNote";
 import { Button, ButtonLink } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { AlertTriangle } from "lucide-react";
@@ -25,8 +30,8 @@ const ALL_SKILLS = [
   "canvas",
 ];
 
-// The one tool with a per-agent credential (spec.githubTokenSecretRef).
-const GITHUB_SKILL = "github";
+// OpenShell workspace names (the agent namespace, agent-<username>-<name>) are at most 19 characters.
+const OPENSHELL_MAX_NAMESPACE = 19;
 
 function CheckboxRow({ checked, onChange, disabled, title, children }: { checked: boolean; onChange: () => void; disabled?: boolean; title?: string; children: React.ReactNode }) {
   return (
@@ -49,6 +54,9 @@ function CheckboxRow({ checked, onChange, disabled, title, children }: { checked
   );
 }
 
+// The harness when /api/me has not said which the cluster runs.
+const DEFAULT_HARNESS = "openclaw";
+
 export default function NewAgentPage() {
   const router = useRouter();
   const [name, setName] = useState("");
@@ -60,23 +68,22 @@ export default function NewAgentPage() {
   const [workspace, setWorkspace] = useState<Record<string, string>>({});
   // Domains web_fetch may reach; empty means none.
   const [webFetchAllowlist, setWebFetchAllowlist] = useState<string[]>([]);
-  // Per-agent model; blank uses the cluster's default.
-  const [mProvider, setMProvider] = useState("");
-  const [mId, setMId] = useState("");
-  const [mName, setMName] = useState("");
-  const [mBaseUrl, setMBaseUrl] = useState("");
-  const [mApiKey, setMApiKey] = useState("");
-  // The agent's own GitHub token, only while the github tool is selected.
-  const [ghToken, setGhToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const me = useMe();
+  // The harness (spec.runtime) the agent's sandbox runs; the cluster's first one by default.
+  const harnesses = me?.runtimes.length ? me.runtimes : [DEFAULT_HARNESS];
+  const [picked, setPicked] = useState("");
+  const harness = harnesses.includes(picked) ? picked : harnesses[0];
+  // The gateway and model the agent uses, from the picker.
+  const [osModel, setOsModel] = useState<ModelChoice | undefined>(undefined);
+  // The longest agent name its namespace leaves room for; the API still decides.
+  const maxName = me ? OPENSHELL_MAX_NAMESPACE - `agent-${me.username}-`.length : 0;
   // Registered Tools the caller may use, selectable as skills.
   const { tools: mcpTools, loading: mcpLoading, error: mcpError } = useRegisteredTools();
 
   function toggleSkill(s: string) {
     setSkills((cur) => (cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s]));
-    // Dropping the github tool drops its token too.
-    if (s === GITHUB_SKILL && skills.includes(s)) setGhToken("");
   }
 
   function addToolsDeny() {
@@ -100,17 +107,15 @@ export default function NewAgentPage() {
     setBusy(true);
     setError("");
     try {
-      const model =
-        mProvider || mId || mName || mBaseUrl || mApiKey
-          ? { provider: mProvider, id: mId, name: mName, baseUrl: mBaseUrl, apiKey: mApiKey }
-          : undefined;
+      // The agent reaches models only through the cluster's gateways: a gateway and a model it
+      // serves, with the size the gateway reports; no URL or key.
+      const model = osModel;
       const res = await fetch("/api/agents", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // The API makes the signed-in user the owner.
         body: JSON.stringify({
-          name, skills,
-          ...(skills.includes(GITHUB_SKILL) && ghToken.trim() ? { githubToken: ghToken.trim() } : {}),
+          name, skills, runtime: harness,
           ...(toolsDeny.length ? { toolsDeny } : {}),
           ...(webFetchAllowlist.length ? { webFetchAllowlist } : {}),
           ...(Object.keys(workspace).length ? { workspace } : {}),
@@ -129,7 +134,7 @@ export default function NewAgentPage() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-lg font-semibold">Create agent</h1>
+      <h1 className="text-lg font-semibold">Create agent<InfoTip>You are its owner. It is created in your user-&lt;you&gt; namespace.</InfoTip></h1>
       {error && (
         <div className="flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
           <AlertTriangle size={14} /> {error}
@@ -139,12 +144,24 @@ export default function NewAgentPage() {
         <Card>
           <CardContent className="space-y-4 pt-4">
             <Field
+              label="Harness"
+              hint="The agent program to run. Only the ones this cluster offers are listed. Cannot be changed later."
+            >
+              <div className="flex flex-wrap gap-2">
+                {harnesses.map((h) => (
+                  <CheckboxRow key={h} checked={harness === h} onChange={() => setPicked(h)}>
+                    {h}
+                  </CheckboxRow>
+                ))}
+              </div>
+            </Field>
+
+            <Field
               label="Name"
               htmlFor="name"
               hint={
-                "Must start with a lowercase letter, then lowercase letters, digits or '-'. " +
-                "A leading digit is rejected because the name becomes the agent's Kubernetes " +
-                "Service name, which may not start with one."
+                "Lowercase letters, digits and '-', starting with a letter (e.g. my-agent)." +
+                (!me ? "" : maxName > 0 ? ` At most ${maxName} characters.` : " Your username leaves no room for a name.")
               }
             >
               <Input
@@ -155,6 +172,7 @@ export default function NewAgentPage() {
                 onChange={(e) => setName(e.target.value)}
                 // The API's naming rule, checked here first; the API still decides.
                 pattern="[a-z]([-a-z0-9]*[a-z0-9])?"
+                maxLength={maxName > 0 ? maxName : undefined}
                 title="Start with a lowercase letter, then lowercase letters, digits or '-' (e.g. my-agent)"
                 required
               />
@@ -190,33 +208,19 @@ export default function NewAgentPage() {
                     title={t.description}
                   >
                     <span>
-                      {t.skill}
+                      {toolLabel(t)}
                       {t.alwaysOn ? " (always on)" : ""}
+                      {!t.owner && t.credentials && !t.credentials.shared ? " (needs your keys)" : ""}
                     </span>
                   </CheckboxRow>
                 ))}
               </div>
-              {skills.includes(GITHUB_SKILL) && (
-                <div className="mt-3 rounded-md border border-border bg-muted/30 px-3 py-3">
-                  <Label htmlFor="gh-token">GitHub PAT (optional)</Label>
-                  <SecretInput
-                    id="gh-token"
-                    value={ghToken}
-                    onChange={setGhToken}
-                    placeholder="ghp_… / github_pat_… — blank uses the shared cluster-wide token"
-                    className="mt-1"
-                  />
-                  <p className="mt-1.5 text-xs text-muted-foreground">
-                    Kept in a Secret only the agent&apos;s identity proxy reads; never in the agent itself.
-                    Blank uses the shared token. You can change it later on the agent&apos;s page.
-                  </p>
-                </div>
-              )}
+              <ConnectionNote tools={mcpTools} selected={skills} />
             </div>
 
             <Field
               label="Tools denied (optional)"
-              hint={'Tool names or globs (e.g. "github__list_issues", "github__*") this agent may not call.'}
+              hint={TOOLS_DENY_HINT}
             >
               <div className="flex flex-wrap gap-2">
                 {toolsDeny.map((v) => (
@@ -228,7 +232,7 @@ export default function NewAgentPage() {
               </div>
               <div className="mt-2 flex gap-2">
                 <Input
-                  type="text" placeholder="github__list_issues, github__create_branch, execute_python" value={tdInput}
+                  type="text" placeholder="<server>__merge_pull_request, <server>__update_pull_request, exec" value={tdInput}
                   onChange={(e) => setTdInput(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addToolsDeny(); } }}
                   className="flex-1"
@@ -239,56 +243,25 @@ export default function NewAgentPage() {
 
             <Field
               label="Workspace directory (optional)"
-              hint="Persona & rules (AGENTS.md, SOUL.md, IDENTITY.md, TOOLS.md), skills/<name>/SKILL.md, projects/… — seeded into the OpenClaw workspace and loaded at session start."
+              hint={WORKSPACE_HINT}
             >
               <FileDrop onPick={onPickWorkspace} count={Object.keys(workspace).length} names={Object.keys(workspace)} />
             </Field>
 
-            <Field label="web_fetch domain allowlist (optional)">
-              <WebFetchAllowlistHint />
-              <div className="mt-2">
-                <WebFetchAllowlist domains={webFetchAllowlist} onChange={setWebFetchAllowlist} />
-              </div>
+            <Field label="web_fetch domain allowlist (optional)" hint={WEB_FETCH_HINT}>
+              <WebFetchAllowlist domains={webFetchAllowlist} onChange={setWebFetchAllowlist} />
             </Field>
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader>
-            <CardTitle>LLM model (optional)</CardTitle>
-            <CardDescription>
-              Blank uses the cluster default. If set, overrides the model for this agent only. The
-              API key is written to a Kubernetes Secret{" "}
-              <code className="rounded bg-muted px-1 py-0.5">&lt;name&gt;-model-credentials</code> and
-              referenced by the agent — it never appears in the Agent resource.
-            </CardDescription>
+            <CardTitle>LLM model<InfoTip>{MODEL_HINT}</InfoTip></CardTitle>
           </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
-              <Input placeholder="provider (e.g. openai, auto_router)" value={mProvider} onChange={(e) => setMProvider(e.target.value)} />
-              <Input placeholder="model id (e.g. smart_router)" value={mId} onChange={(e) => setMId(e.target.value)} />
-            </div>
-            <div className="grid grid-cols-3 gap-3">
-              <Input placeholder="display name (optional)" value={mName} onChange={(e) => setMName(e.target.value)} className="col-span-1" />
-              <Input
-                placeholder="base URL (OpenAI-compatible; blank = default)"
-                value={mBaseUrl}
-                onChange={(e) => setMBaseUrl(e.target.value)}
-                className="col-span-2"
-              />
-            </div>
-            <SecretInput
-              value={mApiKey}
-              onChange={setMApiKey}
-              placeholder="API key / token (stored in a per-agent Secret, never in the CR)"
-            />
+          <CardContent>
+            <GatewayModelPicker onChange={setOsModel} />
           </CardContent>
         </Card>
-
-        <p className="text-xs text-muted-foreground">
-          Owner is set to your signed-in identity automatically. The agent is created in your{" "}
-          <code className="rounded bg-muted px-1 py-0.5">user-&lt;you&gt;</code> namespace.
-        </p>
 
         <div className="flex gap-2">
           <Button type="submit" disabled={busy || !name}>

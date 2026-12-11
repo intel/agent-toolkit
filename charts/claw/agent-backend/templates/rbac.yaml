@@ -22,9 +22,11 @@ rules:
   - apiGroups: ["intel-stack.io"]
     resources: ["agentgrants"]
     verbs: ["get", "list", "create", "delete"]
+  # create/delete: a user's own connection is a Tool with spec.owner, which the CRD keeps to
+  # their namespace's Secret and without identity, always-on, alias or role settings.
   - apiGroups: ["intel-stack.io"]
     resources: ["tools"]
-    verbs: ["get", "list"]
+    verbs: ["get", "list", "create", "delete"]
   - apiGroups: [""]
     resources: ["namespaces"]
     verbs: ["get", "create"]

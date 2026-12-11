@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { Card, CardContent } from "@/components/ui/card";
 import { AlertTriangle, PawPrint, RefreshCw, ShieldAlert } from "lucide-react";
+import InfoTip from "@/components/InfoTip";
 
 interface AgentRow {
   name: string;
@@ -26,22 +27,27 @@ interface AgentRow {
   // Live pod-readiness (see agent-backend's attachPodReadiness): null while
   // desiredState=Suspended (no pod expected) or not yet checked.
   podReady: boolean | null;
+  restarting?: boolean; // a settings change is restarting it
+  deleting?: boolean;   // deleted; its sandbox and data are still being removed
 }
 interface SharedRow extends AgentRow {
   grantedCaps: string[];
   grantExpiresAt: string;
 }
 
-// podReady (the operator's PodReady condition) tracks start-up; the phase alone does not.
-function phaseDisplay(a: { phase: string; desiredState: string; podReady: boolean | null }): {
+// Green needs both: PodReady (the pod answers now) and phase Running (a resume is done, so it holds).
+type PhaseInput = { phase: string; desiredState: string; podReady: boolean | null; restarting?: boolean; deleting?: boolean };
+function phaseDisplay(a: PhaseInput): {
   label: string;
   variant: "success" | "warning" | "default" | "muted";
   spinning: boolean;
 } {
+  if (a.deleting) return { label: "Deleting", variant: "muted", spinning: true };
   if (a.phase === "Failed") return { label: "Failed", variant: "muted", spinning: false };
-  if (a.desiredState === "Suspended") return { label: a.phase || "IdleSuspended", variant: "warning", spinning: false };
-  if (a.podReady === true) return { label: "Running", variant: "success", spinning: false };
-  const label = a.phase && a.phase !== "Unknown" && a.phase !== "IdleSuspended" ? a.phase : "Starting";
+  if (a.desiredState === "Suspended") return { label: a.phase === "IdleSuspended" ? a.phase : "Suspending", variant: "warning", spinning: a.phase !== "IdleSuspended" };
+  if (a.podReady === true && a.phase === "Running") return { label: "Running", variant: "success", spinning: false };
+  if (a.restarting) return { label: "Restarting", variant: "default", spinning: true };
+  const label = a.phase === "IdleSuspended" ? "Resuming" : a.phase && a.phase !== "Unknown" ? a.phase : "Starting";
   return { label, variant: "default", spinning: true };
 }
 function ageOf(ts: string): string {
@@ -52,7 +58,7 @@ function ageOf(ts: string): string {
   return `${Math.floor(secs / 86400)}d`;
 }
 
-function PhasePill({ a }: { a: { phase: string; desiredState: string; podReady: boolean | null } }) {
+function PhasePill({ a }: { a: PhaseInput }) {
   const pd = phaseDisplay(a);
   return (
     <Badge variant={pd.variant}>
@@ -90,11 +96,13 @@ export default function AgentsPage() {
     }
   }, []);
 
+  // Every 2s while an agent is changing state, else every 10s.
+  const changing = owned.some((a) => phaseDisplay(a).spinning) || shared.some((a) => phaseDisplay(a).spinning);
   useEffect(() => {
     load();
-    const t = setInterval(load, 10000);
+    const t = setInterval(load, changing ? 2000 : 10000);
     return () => clearInterval(t);
-  }, [load]);
+  }, [load, changing]);
 
   // Every agent, on demand only: each listing is one audit row under the admin's reason.
   async function loadAll() {
@@ -138,12 +146,16 @@ export default function AgentsPage() {
   }
 
   async function remove(a: AgentRow, reason?: string) {
-    if (!confirm(`Delete agent "${a.name}"? This removes its namespace, PVC and identity.`)) return;
+    if (!confirm(`Delete agent "${a.name}"? Its files, chat history and settings are deleted for good. This can't be undone.`)) return;
     setBusy(`${a.name}:delete`);
     try {
       const res = await fetch(`/api/agents/${a.namespace}/${a.name}`, { method: "DELETE", headers: breakGlassHeaders(reason) });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+      // Removing it takes a little while: show it as Deleting until it is gone.
+      const gone = (rows: AgentRow[]) => rows.map((r) => (r.namespace === a.namespace && r.name === a.name ? { ...r, deleting: true } : r));
+      setOwned((rows) => gone(rows));
+      setShared((rows) => gone(rows) as SharedRow[]);
       await load();
     } catch (e: any) {
       setError(String(e?.message ?? e));
@@ -165,11 +177,16 @@ export default function AgentsPage() {
     const canOpen = !admin && (!caps || caps.includes("converse"));
     const suspended = a.phase === "IdleSuspended" || a.desiredState === "Suspended";
     // null = suspended or not yet known: not ready either way.
-    const liveReason = suspended
+    const liveReason = a.deleting
+      ? "Agent is being deleted"
+      : suspended
       ? "Agent is suspended — resume it first"
       : a.podReady === true
         ? ""
-        : "Waiting for the agent's pod to be ready";
+        : a.restarting
+          ? "Agent is restarting with its new settings"
+          : "Waiting for the agent to be ready";
+    if (a.deleting) return null;
     // One reason per action (see lib/breakGlass.ts). null = the operator cancelled the
     // prompt, so nothing is sent.
     const withReason = (what: string, run: (reason?: string) => void) => () => {
@@ -278,7 +295,7 @@ export default function AgentsPage() {
           <TableHeader>
             <TableRow>
               <TableHead>Name</TableHead>
-              <TableHead>Runtime</TableHead>
+              <TableHead>Harness</TableHead>
               <TableHead>Skills</TableHead>
               <TableHead>Phase</TableHead>
               <TableHead>Age</TableHead>
@@ -294,17 +311,15 @@ export default function AgentsPage() {
           <div>
             <h2 className="text-base font-semibold">
               Shared with me <span className="text-sm font-normal text-muted-foreground">({shared.length})</span>
+              <InfoTip>Agents other users shared with you, for a limited time and limited actions.</InfoTip>
             </h2>
-            <p className="text-xs text-muted-foreground">
-              Agents another user has shared with you (scoped, time-boxed).
-            </p>
           </div>
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>Name</TableHead>
                 <TableHead>Owner</TableHead>
-                <TableHead>Runtime</TableHead>
+                <TableHead>Harness</TableHead>
                 <TableHead>Skills</TableHead>
                 <TableHead>Phase</TableHead>
                 <TableHead>Granted</TableHead>
@@ -327,13 +342,10 @@ export default function AgentsPage() {
                 All agents
                 <Badge variant="warning">{adminRole}</Badge>
                 {all && <span className="text-sm font-normal text-muted-foreground">({all.length})</span>}
+                <InfoTip>Every agent, including other people&apos;s. Each read and action is audited with your
+                  name and the reason you give. Not refreshed automatically.</InfoTip>
               </h2>
-              <p className="text-xs text-muted-foreground">
-                Break-glass: every agent in the realm, including other people&apos;s. Each
-                read and each action is written to the audit log with your name and the
-                reason you give. Not refreshed automatically — one click, one audit row.
-                {allAt && <> Taken at {allAt}.</>}
-              </p>
+              {allAt && <p className="text-xs text-muted-foreground">Taken at {allAt}.</p>}
             </div>
             <Button variant="outline" size="sm" disabled={!!busy} onClick={loadAll}>
               {all ? "Re-read" : "List all agents"}
@@ -346,7 +358,7 @@ export default function AgentsPage() {
                 <TableRow>
                   <TableHead>Name</TableHead>
                   <TableHead>Owner</TableHead>
-                  <TableHead>Runtime</TableHead>
+                  <TableHead>Harness</TableHead>
                   <TableHead>Phase</TableHead>
                   <TableHead>Age</TableHead>
                   <TableHead>Actions</TableHead>

@@ -26,7 +26,7 @@
 > | Classic switch | Setting | File |
 > |---|---|---|
 > | `deploy_agent_sandbox`, `deploy_redis`, `deploy_pgvector` | `agent_sandbox_enabled`, `redis_stack_enabled`, `pgvector_enabled` (on) | `config.agent-toolkit.yaml` |
-> | `deploy_openshell`, `deploy_kuberay` | `openshell_enabled`, `kuberay_enabled` (off) | `config.agent-toolkit.yaml` |
+> | `deploy_openshell`, `deploy_kuberay` | `openshell_enabled` (off; on with `claw_enabled`), `kuberay_enabled` (off) | `config.agent-toolkit.yaml` |
 > | `deploy_genai_gateway`, `deploy_guardrails` | `auth_provider: "litellm"` (set by `init agent-toolkit`); `guardrails_enabled` | `global_config.yaml`; `config.agent-toolkit.yaml` |
 > | `deploy_vllm_sr` | `vllm_sr_enabled` | `config.inference.yaml` |
 > | `deploy_kata_containers` | `kata_containers_enabled`, `kata_runtime` | `global_config.yaml` |
@@ -138,7 +138,7 @@ Enables agents to safely execute code and run arbitrary actions in isolated envi
 
 **Default provider:** `kubernetes-sigs/agent-sandbox`
 
-**Optional provider:** [NVIDIA OpenShell](docs/openshell.md) — policy-enforced sandboxes on top of Agent Sandbox (egress default-deny, L7 rules, Landlock, credential isolation with GenAI Gateway keys). Enable with `openshell_enabled: true` in `config.agent-toolkit.yaml`.
+**Optional provider:** [NVIDIA OpenShell](docs/openshell.md) — policy-enforced sandboxes on top of Agent Sandbox (egress default-deny, L7 rules, Landlock, credential isolation with GenAI Gateway keys). Enable with `openshell_enabled: true` in `config.agent-toolkit.yaml`; always on with `claw_enabled`, since every claw agent runs in an OpenShell sandbox.
 
 ---
 
