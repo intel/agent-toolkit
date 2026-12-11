@@ -71,7 +71,7 @@ kuberay_operator_version: "1.8.0"
 # Needs pgvector max_connections >= 600 before pgvector is installed, e.g.
 # pgvector_parameters: {"max_connections": "600"}; the install checks it.
 agentsysperf_enabled: false
-agentsysperf_version: "v2.0.0rc4"                # AgentSysPerf release: its source (charts, Dockerfiles) is fetched into the env
+agentsysperf_version: "v2.0.0rc5"                # AgentSysPerf release: its source (charts, Dockerfiles) is fetched into the env
 agentsysperf_repo_url: "https://github.com/intel/agentsysperf"
 agentsysperf_repo_dir: ""                        # a checkout of your own instead of the fetch
 agentsysperf_task_egress: "direct"               # direct: task pods resolve through agentsysperf_public_nameservers | proxy: the site proxy

@@ -68,7 +68,7 @@
     state: absent
     wait: true
 
-- name: "asp_platform | teardown | Contract and Secrets"
+- name: "asp_platform | teardown | Contract, Secrets and the router client"
   kubernetes.core.k8s:
     state: absent
     api_version: v1
@@ -81,6 +81,7 @@
     - {kind: Secret, name: asp-litellm-key}
     - {kind: Secret, name: asp-langfuse}
     - {kind: Secret, name: asp-router-token}
+    - {kind: ServiceAccount, name: "{{ agentsysperf_router_client_sa }}"}
   loop_control:
     label: "{{ item.kind }}/{{ item.name }}"
 

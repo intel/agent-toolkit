@@ -28,7 +28,9 @@
         {'kind': 'ServiceAccount', 'ns': agentsysperf_sandbox_namespace, 'name': agentsysperf_driver_sa}]
        + ([{'kind': 'Secret', 'ns': agentsysperf_sandbox_namespace, 'name': 'asp-litellm-key'}]
           if agentsysperf_llm_key_enabled | bool and _asp_has_litellm | bool else [])
-       + ([{'kind': 'Secret', 'ns': agentsysperf_sandbox_namespace, 'name': 'asp-router-token'}] if _asp_router_v1 | bool else []) }}
+       + ([{'kind': 'Secret', 'ns': agentsysperf_sandbox_namespace, 'name': 'asp-router-token'},
+           {'kind': 'ServiceAccount', 'ns': agentsysperf_sandbox_namespace, 'name': agentsysperf_router_client_sa}]
+          if _asp_router_v1 | bool else []) }}
   loop_control:
     label: "{{ item.kind }} {{ item.ns }}/{{ item.name }}"
   register: _asp_v_objects

@@ -10,7 +10,7 @@
 # The AgentSysPerf source (charts, Dockerfiles, Grafana dashboards): agentsysperf_repo_url at
 # agentsysperf_version, cloned into the env; or a checkout of your own in agentsysperf_repo_dir.
 agentsysperf_repo_url: "https://github.com/intel/agentsysperf"
-agentsysperf_version: "v2.0.0rc4"
+agentsysperf_version: "v2.0.0rc5"   # rc5 or later on the Go sandbox router (agent-sandbox v1.0.12)
 agentsysperf_repo_dir: ""
 
 agentsysperf_namespace: "agent-sysperf"
@@ -33,6 +33,7 @@ agentsysperf_rotate_llm_key: false
 agentsysperf_llm_model: "{{ llm_services_autodeploy_models | default([], true) | first | default('', true) }}"
 
 agentsysperf_driver_sa: "agentsysperf-driver"
+agentsysperf_router_client_sa: "agentsysperf-router-client"   # holds the router token; no RoleBinding
 agentsysperf_driver_node: ""
 agentsysperf_sandbox_nodes: []
 agentsysperf_sandbox_pool: ""
