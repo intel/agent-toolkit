@@ -154,7 +154,7 @@ spec:
                   pattern: '^[a-z0-9]{1,39}$'
                   description: >-
                     The username whose console connection this is; only their agents get it, and
-                    only they see it. Set by the console API; its skill is u-<owner>-<name>.
+                    only they see it. Set by the console API; its skill is <owner>-<name>.
                 description:
                   type: string
                   maxLength: 256

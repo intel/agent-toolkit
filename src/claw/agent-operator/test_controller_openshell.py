@@ -435,3 +435,105 @@ class LiveEditRestartTest(unittest.TestCase):
         self.assertTrue(C._restarting(mark(10), now=now))
         self.assertFalse(C._restarting(mark(C.RESTARTING_STALE_SECONDS + 1), now=now))
         self.assertFalse(C._restarting({"conditions": [{"type": "PodReady", "status": "False", "reason": "NotReady"}]}, now=now))
+
+
+class _ReadyAdapter:
+    """An adapter whose sandbox is created, and whose readiness wait succeeds or times out."""
+    harnesses = {"openclaw": object()}
+
+    def __init__(self, post_create_error=None, update_error=None):
+        self.post_create_error, self.update_error, self.updates = post_create_error, update_error, 0
+
+    def create(self, ctx):
+        return {"kind": "Sandbox", "name": ctx.name}
+
+    def post_create(self, ctx):
+        if self.post_create_error:
+            raise self.post_create_error
+
+    def update(self, ctx):
+        self.updates += 1
+        if self.update_error:
+            raise self.update_error
+
+
+class CreateReadinessTest(unittest.TestCase):
+    """Running means the sandbox is ready: a readiness timeout keeps the agent Pending and retries."""
+
+    def setUp(self):
+        stubs = {name: (lambda *a, **k: None) for name in (
+            "_ensure_namespace", "_apply_network_policy", "_apply_resource_quota",
+            "_grant_agent_ns_access", "_apply_gateway_route", "_model_context_condition")}
+        stubs.update(_provision_keycloak_client=lambda *a, **k: True,
+                     _provision_agent_memory=lambda *a, **k: "agent_vkumar4_oss",
+                     MAX_AGENTS_PER_OWNER=0)
+        for attr, value in stubs.items():
+            self.addCleanup(setattr, C, attr, getattr(C, attr))
+            setattr(C, attr, value)
+
+    def _create(self, adapter):
+        use_adapter(self, adapter)
+        patch = Patch()
+        try:
+            C._reconcile(spec("vkumar4"), patch, "oss", "user-vkumar4", Logger(), resuming=False)
+            return patch.status, None
+        except RuntimeError as e:
+            return patch.status, e
+
+    def test_a_ready_sandbox_is_running(self):
+        status, raised = self._create(_ReadyAdapter())
+        self.assertIsNone(raised)
+        self.assertEqual(status["phase"], "Running")
+        self.assertEqual(status["suspendReason"], "")
+
+    def test_a_readiness_timeout_stays_pending_and_is_retried(self):
+        status, raised = self._create(_ReadyAdapter(post_create_error=TimeoutError("sandbox not ready after 300s")))
+        self.assertIsNotNone(raised)  # kopf retries the create
+        self.assertEqual(status["phase"], "Pending")
+        self.assertIn("sandbox not ready after 300s", status["suspendReason"])
+        seeding = next(c for c in status["conditions"] if c["type"] == "SeedingComplete")
+        self.assertEqual(seeding["status"], "False")
+
+
+class RemovedRuntimeWhileSuspendedTest(unittest.TestCase):
+    """A suspended agent of a removed runtime still shows why it cannot run."""
+
+    def setUp(self):
+        use_adapter(self, _Adapter())
+
+    def test_operator_start_fails_a_suspended_claw_agent(self):
+        patch = Patch()
+        C.on_resume(spec=spec("vkumar4", runtime="claw", desiredState="Suspended"),
+                    status={"phase": "IdleSuspended"}, patch=patch, name="oss",
+                    namespace="user-vkumar4", logger=Logger())
+        self.assertEqual(patch.status["phase"], "Failed")
+        self.assertIn("claw runtime was removed", patch.status["suspendReason"])
+
+    def test_resuming_a_claw_agent_fails_it_instead_of_doing_nothing(self):
+        patch = Patch()
+        C.on_desired_state(new="Running", old="Suspended", status={"phase": "IdleSuspended"},
+                           spec=spec("vkumar4", runtime="claw", desiredState="Running"), name="oss",
+                           namespace="user-vkumar4", patch=patch, logger=Logger())
+        self.assertEqual(patch.status["phase"], "Failed")
+        self.assertIn("claw runtime was removed", patch.status["suspendReason"])
+
+
+class ConnectionsChangeRetryTest(unittest.TestCase):
+    """A failed connections update is raised, so kopf retries it instead of dropping the revision."""
+
+    def _change(self, adapter):
+        use_adapter(self, adapter)
+        C.on_connections_change(reason="update", old={C.CONNECTIONS_ANNOTATION: "1"},
+                                new={C.CONNECTIONS_ANNOTATION: "2"}, spec=spec("vkumar4"), name="oss",
+                                namespace="user-vkumar4", patch=Patch(), logger=Logger())
+
+    def test_a_gateway_timeout_is_raised_for_a_retry(self):
+        adapter = _ReadyAdapter(update_error=TimeoutError("gateway timeout"))
+        with self.assertRaises(TimeoutError):
+            self._change(adapter)
+        self.assertEqual(adapter.updates, 1)
+
+    def test_a_successful_update_returns(self):
+        adapter = _ReadyAdapter()
+        self._change(adapter)
+        self.assertEqual(adapter.updates, 1)

@@ -123,6 +123,15 @@ function open(address: string, port: number, proxy: URL | undefined, timeoutMs: 
   });
 }
 
+/** `p`, or a rejection with code ETIMEDOUT after `ms`. */
+export function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" })), ms);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+
 /** One check of `url` with `headers` (the keys, already formatted). Never throws. */
 export async function probeMcp(url: string, transport: string, headers: Record<string, string>,
                                proxy: CheckProxy = proxyFromEnv()): Promise<ProbeResult> {
@@ -131,12 +140,19 @@ export async function probeMcp(url: string, transport: string, headers: Record<s
   try { u = new URL(url); } catch { return { state: "error", detail: "The URL is not valid.", checkedAt }; }
   if (u.protocol !== "https:") return { state: "blocked", detail: "Only https:// servers are checked.", checkedAt };
   const host = u.hostname.replace(/^\[|\]$/g, "");
+  // One deadline for the whole check, the name lookup included.
+  const deadline = Date.now() + TIMEOUT_MS;
+  const noAnswer = { state: "unreachable" as const, detail: `No answer within ${TIMEOUT_MS / 1000}s.`, checkedAt };
   let addrs: { address: string; family: number }[];
   try {
-    addrs = net.isIP(host) ? [{ address: host, family: net.isIP(host) }] : await dns.lookup(host, { all: true, verbatim: true });
+    addrs = net.isIP(host) ? [{ address: host, family: net.isIP(host) }]
+      : await withTimeout(dns.lookup(host, { all: true, verbatim: true }), TIMEOUT_MS);
   } catch (e: any) {
+    if (e?.code === "ETIMEDOUT") return noAnswer;
     return { state: "unreachable", detail: `The host name does not resolve (${e?.code ?? "DNS error"}).`, checkedAt };
   }
+  const left = deadline - Date.now();
+  if (left <= 0) return noAnswer;
   if (!addrs.length || !addrs.every((a) => isPublicAddress(a.address))) {
     return { state: "blocked", detail: "The host resolves to a private or reserved address; agents cannot reach it either.", checkedAt };
   }
@@ -158,14 +174,14 @@ export async function probeMcp(url: string, transport: string, headers: Record<s
       for (const s of sockets) s.destroy();
       resolve({ ...r, latencyMs: Date.now() - started, checkedAt });
     };
-    const timer = setTimeout(() => done({ state: "unreachable", detail: `No answer within ${TIMEOUT_MS / 1000}s.` }), TIMEOUT_MS);
+    const timer = setTimeout(() => done({ state: noAnswer.state, detail: noAnswer.detail }), left);
     const failed = (e: any) => {
       const code = String(e?.code ?? "");
       if (code.startsWith("PROXY_")) return done({ state: "unreachable", detail: `The proxy refused the connection (${code.slice(6)}).` });
       const tls = /CERT|SSL|TLS|SELF_SIGNED|ERR_TLS/i.test(code);
       done({ state: "unreachable", detail: tls ? `TLS failed (${code}).` : `Cannot connect (${code || "network error"}).` });
     };
-    open(pinned, port, via, TIMEOUT_MS).then((raw) => {
+    open(pinned, port, via, left).then((raw) => {
       sockets.push(raw);
       if (settled) return;
       // TLS to the real name: the certificate must be the host's, whichever way the bytes went.

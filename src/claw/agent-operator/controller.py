@@ -315,7 +315,10 @@ def on_create(spec, status, patch, name, namespace, logger, **_):
 def on_resume(spec, status, patch, name, namespace, logger, **_):
     """Re-converge every agent on operator start; every step is idempotent.
 
-    Suspended agents keep their state; only their Keycloak scopes and proxy code are refreshed."""
+    Suspended agents keep their state; only their Keycloak scopes and proxy code are refreshed.
+    An agent of a removed runtime is failed first, suspended or not, so its owner sees why."""
+    if _runtime(spec) in REMOVED_RUNTIMES:
+        return _reconcile(spec, patch, name, namespace, logger, resuming=True)
     if (spec or {}).get("desiredState") == "Suspended" or (status or {}).get("phase") == "IdleSuspended":
         if _managed(spec, namespace):
             _reconcile_kc_audiences(name, spec, logger)
@@ -427,15 +430,24 @@ def _reconcile(spec, patch, name, namespace, logger, resuming):
         conditions.append(model_context)  # a warning: an assumed or capped size does not fail the agent
 
     # Create only: the agent edits its workspace, so a restart must not overwrite it.
-    if not resuming:
+    not_ready = None
+    if not resuming and backend_ok:
         try:
             adapter.post_create(ctx)
             _cond("SeedingComplete", True, "workspace seeded")
         except Exception as e:
-            logger.warning(f"Sandbox of '{name}' not ready, or its workspace not seeded (continuing): {e}")
+            not_ready = e
+            logger.warning(f"Sandbox of '{name}' not ready, or its workspace not seeded (kopf retries): {e}")
             _cond("SeedingComplete", False, f"sandbox not ready or workspace seeding failed: {e}")
 
     patch.status["conditions"] = conditions
+    if not_ready is not None:
+        # Running means the agent can answer: until the sandbox is ready and seeded it stays
+        # Pending, and the create is retried (every step above is idempotent).
+        patch.status["phase"] = "Pending"
+        patch.status["suspendReason"] = f"sandbox not ready or not seeded: {not_ready}"
+        patch.status["memoryRef"] = schema or ""
+        raise RuntimeError(f"the sandbox of '{name}' is not ready or not seeded; kopf retries the create")
     if backend_ok and not failures:
         patch.status["phase"] = "Running"
         patch.status["suspendReason"] = ""
@@ -460,7 +472,11 @@ def on_update(patch, name, logger, **_):
 @kopf.on.field(API_GROUP, API_VERSION, AGENT_PLURAL, field="spec.desiredState")
 def on_desired_state(new, old, status, spec, name, namespace, patch, logger, **_):
     """Suspend and resume. Idempotent: auto-suspend also flips desiredState."""
-    if old is None or not _managed(spec, namespace):
+    if old is None:
+        return
+    if _owner_ns_matches(spec, namespace) and _runtime(spec) in REMOVED_RUNTIMES:
+        return _fail(patch, name, logger, REMOVED_RUNTIMES[_runtime(spec)])
+    if not _managed(spec, namespace):
         return
     phase = (status or {}).get("phase")
     ctx = AgentContext(name, spec, logger)
@@ -561,9 +577,11 @@ def on_connections_change(reason, old, new, spec, name, namespace, patch, logger
         return  # resume re-reads the connections
     try:
         _get_adapter(spec).update(AgentContext(name, spec, logger))
-        logger.info(f"Agent '{name}': connections re-applied")
     except Exception as e:
-        logger.warning(f"Agent '{name}': connections update failed: {e}")
+        # Raised, so kopf retries it; the revision counts as handled only once it is applied.
+        logger.warning(f"Agent '{name}': connections update failed (kopf retries): {e}")
+        raise
+    logger.info(f"Agent '{name}': connections re-applied")
 
 
 @kopf.on.resume("", "v1", "namespaces", labels={"intel-stack.io/owner-namespace": "true"})

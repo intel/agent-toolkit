@@ -558,6 +558,7 @@ kubectl delete namespace openclaw-operator-system
 | Agent pod `ImagePullBackOff` on `registry.kube-system…` | The node does not trust the cluster registry | Re-run `install agent_operator`, which configures every node |
 | Chat answers `Context overflow` | The inference gateway rejects large requests (`413`), or the context window does not match the model | `install agent_operator` raises the gateway limit; check the agent's `ModelContext` condition and set `claw_model_context_window` or `spec.model.contextWindow` |
 | Agent `Running` with reason `degraded: MemoryReady` | The operator cannot reach pgvector | Check `pgvector` is running; re-run `install agent_operator` |
+| Agent stays `Pending` with reason `sandbox not ready or not seeded` | The sandbox did not become ready in time, or its files could not be written | The operator retries every minute; check the sandbox pod's events and the operator log |
 | `kubectl get tools` shows `Conflicting` | Another `Tool` already registers the skill | Delete one of them |
 | Agent answers but never calls `memory_read` / `memory_write` | Small models call tools unreliably | Name the tool in the request, or use a larger model |
 | The agent cannot reach a website | The domain is not allowlisted; the sandbox refuses it | Add it to `spec.webFetchAllowlist` |

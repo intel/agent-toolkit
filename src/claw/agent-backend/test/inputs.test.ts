@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { sanitizeWorkspace, normalizeWebFetchAllowlist } from "../lib/workspace.js";
-import { validateAgentNaming, agentNamespace, validateRuntime, HARNESSES, harnessOf, validateUsername, validateConnectionName, validateConnectionValues, validateServer, connectionSecretName, ownToolName } from "../lib/k8s.js";
+import { validateAgentNaming, agentNamespace, validateRuntime, HARNESSES, harnessOf, validateUsername, validateConnectionName, validateConnectionValues, validateServer, connectionSecretName, ownToolName, agentUsesTool } from "../lib/k8s.js";
 import { ownerNamespace } from "../lib/identity.js";
 import { parseIfMatch } from "../lib/http.js";
 import { crossSiteRefusal } from "../lib/security/context.js";
@@ -120,4 +120,13 @@ test("connections need the caller's username, which keys their namespace", () =>
   for (const bad of [undefined, "", "Vkumar", "a-b", "x".repeat(40)]) {
     assert.throws(() => validateUsername(bad), (e: any) => e.status === 400, String(bad));
   }
+});
+
+test("a key change reaches every agent that gets the tool: by skill, by alias, or always-on", () => {
+  const tool = { skill: "tickets", aliasSkills: ["jira"] };
+  assert.equal(agentUsesTool(["tickets"], tool), true);
+  assert.equal(agentUsesTool(["jira"], tool), true);
+  assert.equal(agentUsesTool(["memory"], tool), false);
+  assert.equal(agentUsesTool([], { skill: "tickets", alwaysOn: true }), true);
+  assert.equal(agentUsesTool(["tickets"], { skill: "vkumar4-github-pat" }), false);
 });

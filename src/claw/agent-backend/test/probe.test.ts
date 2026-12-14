@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { isPublicAddress, classify, probeMcp, bypassesProxy, proxyFromEnv } from "../lib/probe.js";
+import { isPublicAddress, classify, probeMcp, bypassesProxy, proxyFromEnv, withTimeout } from "../lib/probe.js";
 
 test("only public unicast addresses are checked; the backend can reach in-cluster ones", () => {
   for (const a of ["140.82.112.21", "8.8.8.8", "2606:50c0:8000::153"]) assert.equal(isPublicAddress(a), true, a);
@@ -64,4 +64,12 @@ test("the proxy is asked for the checked address, so it cannot resolve the name 
     assert.equal(v6.state, "unreachable");
     assert.deepEqual(asked, ["93.184.215.14:443", "[2606:4700::1111]:8443"]);
   } finally { proxy.close(); }
+});
+
+test("a name lookup that hangs counts against the check's deadline", async () => {
+  const hang = new Promise<string>(() => undefined);
+  await assert.rejects(withTimeout(hang, 20), (e: any) => e.code === "ETIMEDOUT");
+  assert.equal(await withTimeout(Promise.resolve("ok"), 1000), "ok");
+  await assert.rejects(withTimeout(Promise.reject(Object.assign(new Error("x"), { code: "ENOTFOUND" })), 1000),
+                       (e: any) => e.code === "ENOTFOUND");
 });

@@ -575,8 +575,8 @@ export interface ConnectionRow {
 
 /** The Secret behind connection `name`; a skill's '_' is not allowed in a Secret name. */
 export const connectionSecretName = (username: string, name: string) => `${username}-${name.replace(/_/g, "-")}`;
-// u-<username>-<name>: administrators' skills and aliases never start with u- (CRD), so users can
-// neither squat an administrator's name nor be squatted.
+// <username>-<name>. A user's Tool can't take a name a Tool already has (createConnection), and
+// if an administrator's Tool later gets the same skill or alias, the administrator's wins (operator).
 export const ownToolName = (username: string, name: string) => `${username}-${name}`;
 
 export function validateConnectionName(name: unknown, own: boolean): string {
@@ -640,9 +640,19 @@ async function agentsWithSkill(ns: string, skill?: string): Promise<{ name: stri
     .filter((a: { skills: string[] }) => !skill || a.skills.includes(skill));
 }
 
-/** Agents re-read their connections (the operator's on-annotation handler). */
-async function stampAgents(ns: string, skill: string): Promise<number> {
-  const agents = await agentsWithSkill(ns, skill);
+/** Does an agent with `skills` get `tool`? The operator's rule: its skill, one of its aliases, or
+ *  always-on. (A user's own Tool has neither aliases nor alwaysOn: the Tool CRD refuses them.) */
+export function agentUsesTool(skills: string[], tool: { skill: string; aliasSkills?: string[]; alwaysOn?: boolean }): boolean {
+  return !!tool.alwaysOn || skills.includes(tool.skill) || (tool.aliasSkills ?? []).some((a) => skills.includes(a));
+}
+
+/** Agents re-read their connections (the operator's on-annotation handler): every agent of the
+ *  user that gets the tool `skill`, by any of the operator's rules. */
+async function stampAgents(ns: string, skill: string, username: string): Promise<number> {
+  const [tools, all] = await Promise.all([rawTools(), agentsWithSkill(ns)]);
+  const t = tools.find((x) => x?.spec?.skill === skill && (!x?.spec?.owner || x.spec.owner === username));
+  const tool = { skill, aliasSkills: strings(t?.spec?.aliasSkills), alwaysOn: !!t?.spec?.alwaysOn };
+  const agents = all.filter((a) => agentUsesTool(a.skills, tool));
   for (const a of agents) {
     await customObjects().patchNamespacedCustomObject({
       group: GROUP, version: VERSION, namespace: ns, plural: PLURAL, name: a.name,
@@ -789,7 +799,7 @@ export async function createConnection(username: string, name: string, rawValues
       throw e;
     }
   }
-  return { tool: skill, agentsUpdated: await stampAgents(ns, skill) };
+  return { tool: skill, agentsUpdated: await stampAgents(ns, skill, username) };
 }
 
 /** Replace some or all values; agents with the tool re-read them. */
@@ -812,18 +822,24 @@ export async function updateConnection(username: string, name: string, rawValues
     name: secret, namespace: ns,
     body: { metadata: { annotations: { [SAVED_AT_ANNOTATION]: new Date().toISOString() } }, stringData: values },
   }, MERGE_PATCH);
-  return { tool: skill, agentsUpdated: await stampAgents(ns, skill) };
+  return { tool: skill, agentsUpdated: await stampAgents(ns, skill, username) };
 }
 
 /** Remove a connection. An own server's Tool goes too, and its skill leaves the user's agents;
- *  a registered Tool stays selected on them but is left out until a new connection. */
+ *  a registered Tool stays selected on them but is left out until a new connection.
+ *  A retry finishes a delete that failed half-way: the Secret may be gone, the agents not told. */
 export async function deleteConnection(username: string, name: string) {
   const ns = ownerNamespace(username);
   const secret = connectionSecretName(username, name);
-  const sec = await coreApi().readNamespacedSecret({ name: secret, namespace: ns }).catch((e) => {
-    if (apiError(e).code === 404) notFound(name);
-    throw e;
+  const sec = await coreApi().readNamespacedSecret({ name: secret, namespace: ns }).catch(async (e) => {
+    if (apiError(e).code !== 404) throw e;
+    // A registered Tool's connection is named by its skill. Its Secret is gone, but its agents may
+    // not have been told: tell them (idempotent), so their providers lose the key.
+    const registered = (await rawTools()).some((x) => x?.spec?.skill === name && !x?.spec?.owner);
+    if (!registered) notFound(name);
+    return null;
   });
+  if (sec === null) return { tool: name, agentsUpdated: await stampAgents(ns, name, username) };
   if (sec.metadata?.labels?.[CONNECTION_LABEL] !== name) notFound(name);
   const skill = sec.metadata?.annotations?.[CONNECTION_TOOL_ANNOTATION] ?? name;
   const own = skill !== name;
@@ -848,7 +864,7 @@ export async function deleteConnection(username: string, name: string) {
   await coreApi().deleteNamespacedSecret({ name: secret, namespace: ns }).catch((e) => {
     if (apiError(e).code !== 404) throw e;
   });
-  if (!own) agentsUpdated = await stampAgents(ns, skill);
+  if (!own) agentsUpdated = await stampAgents(ns, skill, username);
   return { tool: skill, agentsUpdated };
 }
 
