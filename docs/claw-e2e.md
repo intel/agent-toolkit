@@ -40,37 +40,28 @@ SeedingComplete=True
 
 ### 2. Look at what was provisioned
 
+The agent runs in an OpenShell sandbox named after it, in its agent namespace (its OpenShell
+workspace). Connect the `openshell` CLI first ([openshell.md](openshell.md#connect-the-cli-admin-control-plane)), then:
+
 ```bash
 kubectl get namespace agent-alice-demo --show-labels
-kubectl -n agent-alice-demo get openclawinstance,pod,networkpolicy,resourcequota,limitrange
-kubectl -n agent-alice-demo exec demo-0 -c openclaw -- cat /home/openclaw/.openclaw/workspace/AGENTS.md
+kubectl -n agent-alice-demo get sandboxes.agents.x-k8s.io,pod,networkpolicy,resourcequota,limitrange
+sx() { openshell sandbox exec --workspace agent-alice-demo -n demo --no-tty -- "$@"; }
+sx cat /sandbox/.openclaw/workspace/AGENTS.md
 ```
 
 ### 3. Chat with the agent
 
-Through the console (see [Use the console](#use-the-console)), or as a cluster administrator
-through `kubectl`. The gateway trusts the user named in `X-Gw-User` from its own pod only:
-
-```bash
-kubectl -n agent-alice-demo port-forward svc/demo 18789:18789 &
-curl -s localhost:18789/v1/chat/completions -H 'X-Gw-User: alice@example.com' \
-  -H 'Content-Type: application/json' \
-  -d '{"model":"openclaw","messages":[{"role":"user","content":"What is the capital of France?"}]}'
-```
-
-The answer is `Paris`; how long it takes depends on the model and the hardware. Without
-`X-Gw-User` the request returns `401`.
+In the console (see [Use the console](#use-the-console)): **Chat** on `demo`. Asked "What is
+the capital of France?", it answers `Paris`; how long it takes depends on the model and the
+hardware. Scripts use the agent's route instead, as in [Use the REST API](#use-the-rest-api).
 
 ### 4. Use memory
 
-With the port-forward from step 3 still running:
+Ask in the chat: "Use your memory_write tool to store this fact in your long-term memory: the
+release codename is BLUEFIN. Then confirm." Then:
 
 ```bash
-ask() { curl -s localhost:18789/v1/chat/completions -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d "$(jq -n --arg m "$1" '{model:"openclaw",messages:[{role:"user",content:$m}]}')" |
-  jq -r '.choices[0].message.content'; }
-ask 'Use your memory_write tool to store this fact in your long-term memory: the release codename is BLUEFIN. Then confirm.'
 kubectl -n agent-operator-system logs deploy/mcp-memory-server | grep AUDIT
 ```
 
@@ -78,33 +69,34 @@ kubectl -n agent-operator-system logs deploy/mcp-memory-server | grep AUDIT
 AUDIT memory_write azp=agent-alice-demo schema=agent_alice_demo tier=auto
 ```
 
-Each request is a new session, so `ask 'Use your memory_read tool to look up the release
-codename.'` answers from memory, not from the conversation. Small models do not always call
-the tool; if the answer does not mention `BLUEFIN`, ask again.
-### 5. Run code and fetch a page
+In a new chat, "Use your memory_read tool to look up the release codename." answers from
+memory, not from the conversation. Small models do not always call the tool; if the answer
+does not mention `BLUEFIN`, ask again.
+
+### 5. Run code and reach a site
+
+Ask in the chat: "Run print(2**100) in Python and tell me the output." The agent runs it with
+its own `exec`, inside its sandbox, and answers `1267650600228229401496703205376`. Then allow
+one domain and try two:
 
 ```bash
-ask 'Use your sandbox__execute_python tool to run print(2**100) and tell me the output.'
 kubectl -n user-alice patch agent demo --type merge -p '{"spec":{"webFetchAllowlist":["example.com"]}}'
-sleep 60   # the proxy re-reads its allowlist; the file syncs within a minute
-kubectl -n agent-alice-demo exec demo-0 -c openclaw -- curl -s -o /dev/null -w '%{http_code}\n' https://example.com/
-kubectl -n agent-alice-demo exec demo-0 -c openclaw -- curl -s -o /dev/null -w '%{http_code}\n' https://www.wikipedia.org/
-kubectl -n agent-alice-demo logs deploy/web-fetch-proxy --tail=4
+web() { sx node -e "fetch('$1').then(r => console.log(r.status), e => console.log('refused', e.cause?.code ?? e))"; }
+web https://example.com/          # 200
+web https://www.wikipedia.org/    # refused: no policy allows it
 ```
 
-The sandbox answers `1267650600228229401496703205376`. `example.com` returns `200`;
-`wikipedia.org` returns `000`, and the proxy log shows
-`403 … not in this agent's web_fetch allowlist`. Stop the port-forward with `kill %1`.
+The policy applies to the running sandbox, without a restart.
 
 ### 6. Suspend and resume
 
 ```bash
-kubectl -n agent-alice-demo exec demo-0 -c openclaw -- sh -c 'echo kept > /home/openclaw/.openclaw/workspace/marker.txt'
+sx sh -c 'echo kept > /sandbox/.openclaw/workspace/marker.txt'
 kubectl -n user-alice patch agent demo --type merge -p '{"spec":{"desiredState":"Suspended"}}'
 kubectl -n agent-alice-demo get pods                    # no pods
 kubectl -n user-alice patch agent demo --type merge -p '{"spec":{"desiredState":"Running"}}'
-kubectl -n agent-alice-demo wait pod/demo-0 --for=condition=Ready --timeout=5m
-kubectl -n agent-alice-demo exec demo-0 -c openclaw -- cat /home/openclaw/.openclaw/workspace/marker.txt
+kubectl -n user-alice wait agent/demo --for=jsonpath='{.status.phase}'=Running --timeout=5m
+sx cat /sandbox/.openclaw/workspace/marker.txt
 ```
 
 The file written before the suspend is still there (`kept`).
@@ -137,10 +129,11 @@ api() { curl -s "https://agents.$DOMAIN$2" -X "$1" -H "Authorization: Bearer $TO
   -H 'Content-Type: application/json' ${3:+-d "$3"}; }
 
 api GET /api/authz-config | jq '{roles: .roles.enforcement, scopes: .scopes.enforcement}'
-api POST /api/agents '{"name":"auto1"}' | jq -r .href            # /api/agents/user-automation/auto1
-kubectl -n user-automation wait agent/auto1 --for=jsonpath='{.status.phase}'=Running --timeout=10m
-api GET /api/agents/user-automation/auto1/provisioning | jq -c '[.steps[] | {(.key): .state}]'
-curl -s https://agents.$DOMAIN/gw/user-automation/auto1/v1/chat/completions -H "Authorization: Bearer $TOKEN" \
+# agent-automation-a1: an agent namespace is at most 19 characters
+api POST /api/agents '{"name":"a1"}' | jq -r .href               # /api/agents/user-automation/a1
+kubectl -n user-automation wait agent/a1 --for=jsonpath='{.status.phase}'=Running --timeout=10m
+api GET /api/agents/user-automation/a1/provisioning | jq -c '[.steps[] | {(.key): .state}]'
+curl -s https://agents.$DOMAIN/gw/user-automation/a1/v1/chat/completions -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"model":"openclaw","messages":[{"role":"user","content":"What is the capital of France?"}]}'
 ```
 
@@ -148,7 +141,7 @@ Enforcement reports `true` for both, provisioning shows every step `ok`, and the
 through the agent's own route. Without a token every call is `401`; a token requested with only `agent:read`
 gets `403 insufficient_scope` on `POST /api/agents`.
 
-To share the agent, `POST /api/agents/user-automation/auto1/grants` with
+To share the agent, `POST /api/agents/user-automation/a1/grants` with
 `{"grantee":"<email>","capabilities":["converse"]}` (the token needs `agent:grant`). Before the
 grant, that user gets `404` for the agent and `403` on its route; with it, they can chat; after
 `DELETE …/grants/<name>`, both again. Each step is a row in `audit_events`.
@@ -173,97 +166,11 @@ platform gateway in your browser.
 
 ---
 
-## Run an OpenClaw instance
-
-**You need:** the Agent Toolkit installed with its default model (`qwen2-5-coder-14b`),
-and `claw_enabled: true` in `env/<env>/config.agent-toolkit.yaml`.
-
-### 1. Install the operator
-
-```bash
-./es_auto_installer.sh install openclaw_operator --only --env <env>
-./es_auto_installer.sh validate openclaw_operator --only --env <env>
-```
-
-The validate summary ends with:
-
-```text
-- 'Release: openclaw-operator-0.38.3 (deployed)'
-- 'CRDs: OK'
-- 'Controller: Available, image sha256:ca7ad419…'
-```
-
-### 2. Check the inference gateway
-
-The agent calls the inference layer's gateway, the `ai-gateway` Service in
-`envoy-gateway-system`. The URL is set per instance, in `models.providers.ai-gateway.baseUrl`
-of [the example](examples/openclaw-instance.yaml); change it there (and the egress rule under
-`security.networkPolicy`) if your gateway has another name or namespace. Agents created through
-the operator take it from `claw_model_base_url` instead. From any pod in a
-mesh-enrolled namespace:
-
-```bash
-curl -s http://ai-gateway.envoy-gateway-system.svc.cluster.local/v1/models
-# {"data":[{"id":"qwen2-5-coder-14b", …}],"object":"list"}
-```
-
-### 3. Create the instance
-
-```bash
-kubectl apply -f ext/enterprise.agent-toolkit/docs/examples/openclaw-instance.yaml
-kubectl -n claw-demo wait openclawinstance/demo --for=jsonpath='{.status.phase}'=Running --timeout=10m
-kubectl -n claw-demo get openclawinstance demo
-```
-
-```text
-NAME   PHASE     READY   GATEWAY                    AGE
-demo   Running   True    demo.claw-demo.svc:18789   1m
-```
-
-The first start pulls the OpenClaw image (about 360 MB).
-
-### 4. Chat with the agent
-
-The operator generated a gateway token in the Secret `demo-gateway-token`.
-
-```bash
-kubectl -n claw-demo port-forward svc/demo 18789:18789 &
-TOKEN=$(kubectl -n claw-demo get secret demo-gateway-token -o jsonpath='{.data.token}' | base64 -d)
-
-curl -s localhost:18789/v1/chat/completions \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"model":"openclaw","messages":[{"role":"user","content":"In one short sentence: what is 17 times 3?"}]}'
-```
-
-```text
-{"id":"chatcmpl_…","object":"chat.completion","model":"openclaw",
- "choices":[{"index":0,"message":{"role":"assistant","content":"17 times 3 is 51."},"finish_reason":"stop"}],
- "usage":{"prompt_tokens":19507,"completion_tokens":11,"total_tokens":19518}}
-```
-
-The model reads the agent's roughly 19,500-token prompt before the first word, so the
-answer can take a while to start. To watch the answer arrive, add
-`"stream": true` to the request body and pass `-N` to `curl`; the response is a stream of
-`data:` chunks ending with `data: [DONE]`.
-
-The same request without the `Authorization` header returns `401`.
-
-### 5. Clean up
-
-```bash
-kill %1                                   # the port-forward
-kubectl delete namespace claw-demo        # the instance and its data
-```
-
-Deleting only the `OpenClawInstance` keeps its volume (`spec.storage.persistence.orphan`
-defaults to `true`), so the agent's files survive and a new instance of the same name
-can reuse them.
-
-### If it does not work
+## If it does not work
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| The chat answer is `Context overflow: prompt too large for the model`, and the `openclaw` container log shows `rawError=413 Payload Too Large` | The inference gateway's request buffer is Envoy's 32 KiB default. An agent request is larger than that | `install agent_operator` adds a `ClientTrafficPolicy` with `bufferLimit: 50Mi` (`claw_ai_gateway_buffer_limit`), but only when no other policy targets the gateway. If one does, raise its `bufferLimit` |
-| The chat answer is `Context overflow` and the log shows a token-length error | `contextWindow` in the example does not match the model's served length | Set it to the served `max_model_len` |
+| The chat answer is `Context overflow: prompt too large for the model`, and the OpenClaw log (`/sandbox/.openclaw/logs/openclaw.log` in the sandbox) shows `rawError=413 Payload Too Large` | The inference gateway's request buffer is Envoy's 32 KiB default. An agent request is larger than that | `install agent_operator` adds a `ClientTrafficPolicy` with `bufferLimit: 50Mi` (`claw_ai_gateway_buffer_limit`), but only when no other policy targets the gateway. If one does, raise its `bufferLimit` |
+| The chat answer is `Context overflow` and the log shows a token-length error | The agent's context size does not match the model's served length | Check the agent's `ModelContext` condition; set `claw_model_context_window` or `spec.model.contextWindow` ([Context size](claw.md#context-size)) |
 | `curl` to `ai-gateway` gets `Connection reset by peer` | The calling namespace is not in the ambient mesh, and the platform enforces STRICT mTLS | Label the namespace `istio.io/dataplane-mode=ambient` |
-| The pod starts but model calls time out | The instance's network policy does not admit the gateway | Keep the `additionalEgress` rule from the example; in the mesh the port is `15008` |
+| The sandbox starts but model calls are refused | The agent's model gateway is not in its policy | Check `spec.model.provider` names a gateway the cluster offers ([How an agent runs](claw.md#how-an-agent-runs)) |

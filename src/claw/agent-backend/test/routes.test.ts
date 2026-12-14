@@ -11,6 +11,7 @@ const PUBLIC = ["GET /api/healthz", "GET /api/authz-config", "GET /api/me"];
 // route → [role, scope, gate in its handler, audited]
 const MATRIX: Record<string, [string, string, RegExp, boolean]> = {
   "GET /api/tools": ["ROLE_VIEWER", "SCOPE_READ", /filterToolsForCaller/, false],
+  "GET /api/models": ["ROLE_VIEWER", "SCOPE_READ", /listGateways/, false],
   "GET /api/agents": ["ROLE_VIEWER", "SCOPE_READ", /listAgentsForUser\(ctx\.email\)/, false],
   "POST /api/agents": ["ROLE_EDITOR", "SCOPE_WRITE", /assertSkillsEntitled/, true],
   "GET /api/agents/:ns/:name": ["ROLE_VIEWER", "SCOPE_READ", /capOn\(req, "view"\)/, false],
@@ -22,6 +23,12 @@ const MATRIX: Record<string, [string, string, RegExp, boolean]> = {
   "GET /api/agents/:ns/:name/grants": ["ROLE_VIEWER", "SCOPE_READ", /ownerOn\(req/, false],
   "POST /api/agents/:ns/:name/grants": ["ROLE_EDITOR", "SCOPE_GRANT", /ownerOn\(req/, true],
   "DELETE /api/agents/:ns/:name/grants/:grant": ["ROLE_EDITOR", "SCOPE_GRANT", /ownerOn\(req/, true],
+  // A connection is the caller's own: their username keys its namespace, Secret and Tool.
+  "GET /api/connections": ["ROLE_VIEWER", "SCOPE_READ", /listConnections\(validateUsername\(ctx\.username\)\)/, false],
+  "POST /api/connections": ["ROLE_EDITOR", "SCOPE_WRITE", /filterToolsForCaller[\s\S]*createConnection\(validateUsername\(ctx\.username\)/, true],
+  "PATCH /api/connections/:name": ["ROLE_EDITOR", "SCOPE_WRITE", /filterToolsForCaller[\s\S]*updateConnection\(validateUsername\(ctx\.username\)/, true],
+  "POST /api/connections/:name/check": ["ROLE_VIEWER", "SCOPE_READ", /filterToolsForCaller[\s\S]*checkConnection\(username/, false],
+  "DELETE /api/connections/:name": ["ROLE_EDITOR", "SCOPE_WRITE", /deleteConnection\(validateUsername\(ctx\.username\)/, true],
 };
 
 const ROUTE_RE = /^app\.(get|post|patch|delete|all)\("([^"]+)",(.*)$/gm;

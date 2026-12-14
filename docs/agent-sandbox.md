@@ -50,11 +50,11 @@ sandbox-router-svc.agent-sandbox-system.svc.cluster.local:8080
 
 | Component | Kind | Namespace | Image Source |
 |---|---|---|---|
-| `agent-sandbox-controller` | Deployment | `agent-sandbox-system` | `registry.k8s.io/agent-sandbox/agent-sandbox-controller:v1.0.10` |
+| `agent-sandbox-controller` | Deployment | `agent-sandbox-system` | `registry.k8s.io/agent-sandbox/agent-sandbox-controller:v1.0.13` |
 | CRDs | ClusterScoped | — | `sandboxes`, `sandboxtemplates`, `sandboxclaims`, `sandboxwarmpools` (v1beta1) |
-| `sandbox-router` | Deployment (×2) | `agent-sandbox-system` | `registry.k8s.io/agent-sandbox/sandbox-router-go:v1.0.10` |
+| `sandbox-router` | Deployment (×2) | `agent-sandbox-system` | `registry.k8s.io/agent-sandbox/sandbox-router-go:v1.0.13` |
 | `sandbox-router-svc` | Service | `agent-sandbox-system` | ClusterIP :8080 |
-| `python-sandbox-template` | SandboxTemplate CR | `agent-sandbox-system` | Uses `registry.k8s.io/agent-sandbox/python-runtime-sandbox:v1.0.10` |
+| `python-sandbox-template` | SandboxTemplate CR | `agent-sandbox-system` | Uses `registry.k8s.io/agent-sandbox/python-runtime-sandbox:v1.0.13` |
 
 ---
 
@@ -234,7 +234,7 @@ already exists the deployment is automatically skipped (resume mode).
 ### Version pin in `env/<name>/config.agent-toolkit.yaml`
 
 ```yaml
-agent_sandbox_version: "v1.0.10"
+agent_sandbox_version: "v1.0.13"
 ```
 
 This controls the version of official release manifests fetched from GitHub and
@@ -315,7 +315,7 @@ spec:
     spec:
       containers:
       - name: runtime
-        image: registry.k8s.io/agent-sandbox/python-runtime-sandbox:v1.0.10
+        image: registry.k8s.io/agent-sandbox/python-runtime-sandbox:v1.0.13
         imagePullPolicy: IfNotPresent
         ports:
         - name: api
@@ -413,7 +413,7 @@ kubectl get sandboxtemplate -n agent-sandbox-system
 
 ### 4. Use it from the SDK
 
-The v1.0.10 SDK starts sandboxes from a warm pool, so add one for the template:
+The v1.0.13 SDK starts sandboxes from a warm pool, so add one for the template:
 
 ```bash
 kubectl apply -f - <<'EOF'
@@ -441,13 +441,13 @@ sandbox.connector.session.headers["Authorization"] = f"Bearer {token}"  # see Ro
 
 ## Using the SDK (`k8s-agent-sandbox`)
 
-Install the **v1.0.10** SDK:
+Install the **v1.0.13** SDK:
 
 ```bash
-pip install k8s-agent-sandbox==1.0.10
+pip install k8s-agent-sandbox==1.0.13
 ```
 
-> **Note**: v1.0.10 SDK is required for v1.0.10 agent-sandbox deployments due to API changes.
+> **Note**: v1.0.13 SDK is required for v1.0.13 agent-sandbox deployments due to API changes.
 
 Official documentation: https://github.com/kubernetes-sigs/agent-sandbox/tree/main/clients/python/agentic-sandbox-client
 
@@ -681,7 +681,7 @@ If using published images, ensure cluster has internet access:
 
 ```bash
 # Test image pull
-kubectl run test --rm -it --restart=Never --image=registry.k8s.io/agent-sandbox/python-runtime-sandbox:v1.0.10 -- echo "success"
+kubectl run test --rm -it --restart=Never --image=registry.k8s.io/agent-sandbox/python-runtime-sandbox:v1.0.13 -- echo "success"
 ```
 
 For air-gapped environments, mirror images to your private registry and update variables in `env/<name>/config.agent-toolkit.yaml`.
@@ -709,8 +709,8 @@ kubectl get networkpolicy -n agent-sandbox-system
 `env/<name>/config.agent-toolkit.yaml`:
 ```yaml
 agent_sandbox_namespace: "agent-sandbox-system"
-agent_sandbox_router_image: "registry.k8s.io/agent-sandbox/sandbox-router-go:v1.0.10"
-agent_sandbox_python_runtime_image: "registry.k8s.io/agent-sandbox/python-runtime-sandbox:v1.0.10"
+agent_sandbox_router_image: "registry.k8s.io/agent-sandbox/sandbox-router-go:v1.0.13"
+agent_sandbox_python_runtime_image: "registry.k8s.io/agent-sandbox/python-runtime-sandbox:v1.0.13"
 ```
 
 Kata settings (`roles/kata_containers/defaults/main.yaml` in enterprise-ai-solutions, and the toolkit's `roles/agent_sandbox/defaults/main.yaml`):
@@ -738,8 +738,8 @@ kata_warm_pool_size: 1
 ## References
 
 - [kubernetes-sigs/agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox) — upstream controller
-- [v1.0.10 Release Notes](https://github.com/kubernetes-sigs/agent-sandbox/releases/tag/v1.0.10)
-- [v1.0.10 Migration Guide](https://github.com/kubernetes-sigs/agent-sandbox/blob/v1.0.10/docs/api-migration-guide.md)
+- [v1.0.13 Release Notes](https://github.com/kubernetes-sigs/agent-sandbox/releases/tag/v1.0.13)
+- [v1.0.13 Migration Guide](https://github.com/kubernetes-sigs/agent-sandbox/blob/v1.0.13/docs/api-migration-guide.md)
 - [k8s-agent-sandbox Python SDK README](https://github.com/kubernetes-sigs/agent-sandbox/tree/main/clients/python/agentic-sandbox-client/README.md)
 - [PyPI: k8s-agent-sandbox](https://pypi.org/project/k8s-agent-sandbox/)
 - [Agent Sandbox Documentation](https://agent-sandbox.sigs.k8s.io/docs/)

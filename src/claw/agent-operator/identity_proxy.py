@@ -22,8 +22,6 @@ import urllib.request
 
 ROUTES_PATH = os.environ.get("ROUTES_PATH", "/etc/identity-proxy/routes.json")
 CREDS_DIR = os.environ.get("CREDS_DIR", "/etc/agent-identity")
-# Credentials the agent spends on third parties (e.g. a GitHub PAT), from its own Secret.
-CRED_HEADER_DIR = os.environ.get("CRED_HEADER_DIR", "/etc/agent-tool-credentials")
 TOKEN_SKEW_SECONDS = int(os.environ.get("TOKEN_SKEW_SECONDS", "30"))
 # Connect is bounded; reading is not, because SSE streams idle between events.
 UPSTREAM_CONNECT_TIMEOUT = float(os.environ.get("UPSTREAM_CONNECT_TIMEOUT", "10"))
@@ -33,7 +31,7 @@ _HOP_BY_HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authoriz
                "te", "trailer", "transfer-encoding", "upgrade", "content-length", "host"}
 # Anything the pod could send to assert identity or a credential; always removed.
 _STRIPPED_REQUEST_HEADERS = {"authorization", "x-agent-client-id", "x-agent-client-secret",
-                             "x-agent-token-endpoint", "x-agent-github-token"}
+                             "x-agent-token-endpoint"}
 
 
 def _read_file(directory, name):
@@ -44,16 +42,8 @@ def _read_file(directory, name):
         return ""
 
 
-def _read_cred_header_file(name):
-    """A tool credential by file name; any path component is refused. Read per request."""
-    if not name or "/" in name or os.sep in name or name.startswith("."):
-        sys.stderr.write(f"identity-proxy: refusing cred file name {name!r}\n")
-        return ""
-    return _read_file(CRED_HEADER_DIR, name)
-
-
 def _load_routes():
-    """{port: (upstream_url, scope, {header: cred_file})} from routes.json."""
+    """{port: (upstream_url, scope)} from routes.json."""
     try:
         with open(ROUTES_PATH) as fh:
             data = json.load(fh)
@@ -69,10 +59,8 @@ def _load_routes():
         except (TypeError, ValueError):
             continue
         url = entry.get("url")
-        raw = entry.get("credHeaders") or {}
-        cred_headers = {str(h): str(f) for h, f in raw.items() if h and f} if isinstance(raw, dict) else {}
         if isinstance(url, str) and url.startswith(("http://", "https://")):
-            routes[p] = (url, entry.get("scope") or "", cred_headers)
+            routes[p] = (url, entry.get("scope") or "")
     return routes
 
 
@@ -122,8 +110,7 @@ class _TokenSource:
 _TOKENS = _TokenSource()
 
 
-def _handler_for(upstream, scope="", cred_headers=None):
-    cred_headers = cred_headers or {}
+def _handler_for(upstream, scope=""):
     split = urllib.parse.urlsplit(upstream)
     scheme, host = split.scheme, split.hostname
     port = split.port or (443 if scheme == "https" else 80)
@@ -146,11 +133,6 @@ def _handler_for(upstream, scope="", cred_headers=None):
             headers = {k: v for k, v in self.headers.items()
                        if k.lower() not in _HOP_BY_HOP and k.lower() not in _STRIPPED_REQUEST_HEADERS}
             headers["Authorization"] = f"Bearer {token}"
-            # Only non-empty files: an absent header means "use the server's shared credential".
-            for header, file_name in cred_headers.items():
-                value = _read_cred_header_file(file_name)
-                if value:
-                    headers[header] = value
             headers["Host"] = host if port in (80, 443) else f"{host}:{port}"
             if payload is not None:
                 headers["Content-Length"] = str(len(payload))
@@ -210,11 +192,10 @@ def main():
         sys.stderr.write("identity-proxy: no routes configured — idling\n")
         while True:
             time.sleep(3600)
-    for port, (upstream, scope, cred_headers) in sorted(routes.items()):
-        srv = _Server(("0.0.0.0", port), _handler_for(upstream, scope, cred_headers))  # nosec B104
+    for port, (upstream, scope) in sorted(routes.items()):
+        srv = _Server(("0.0.0.0", port), _handler_for(upstream, scope))  # nosec B104
         threading.Thread(target=srv.serve_forever, daemon=True).start()
-        sys.stderr.write(f"identity-proxy: :{port} -> {upstream} scope={scope or '(none)'} "
-                         f"creds={','.join(sorted(cred_headers)) or '(none)'}\n")
+        sys.stderr.write(f"identity-proxy: :{port} -> {upstream} scope={scope or '(none)'}\n")
     sys.stderr.flush()
     while True:
         time.sleep(3600)

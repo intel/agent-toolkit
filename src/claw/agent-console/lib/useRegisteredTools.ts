@@ -10,6 +10,17 @@ export interface RegisteredTool {
   requiresIdentity: boolean;
   alwaysOn: boolean;
   description: string;
+  // A remote MCP server: the keys it needs are the user's own (a connection named after the
+  // skill) unless the platform shares them.
+  credentials?: { shared: boolean; help: string; keys: { key: string; description: string }[] };
+  // The user's own connection (a server they added on Connections).
+  owner?: string;
+}
+
+/** The name a user sees: their own connection without its "<username>-" prefix. */
+export function toolLabel(t: RegisteredTool): string {
+  const prefix = `${t.owner}-`;
+  return t.owner && t.skill.startsWith(prefix) ? t.skill.slice(prefix.length) : t.skill;
 }
 
 interface State {

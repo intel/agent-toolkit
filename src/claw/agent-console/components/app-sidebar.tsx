@@ -3,12 +3,13 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { Bot, LayoutDashboard } from "lucide-react";
+import { Bot, KeyRound, LayoutDashboard } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const NAV = [
   { href: "/", label: "Overview", icon: LayoutDashboard, exact: true },
   { href: "/agents", label: "Agents", icon: Bot, exact: false },
+  { href: "/connections", label: "Connections", icon: KeyRound, exact: false },
 ];
 
 export function AppSidebar() {

@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { ButtonLink } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { AlertTriangle } from "lucide-react";
+import InfoTip from "@/components/InfoTip";
 
 export default function Home() {
   const [email, setEmail] = useState<string>("");
@@ -23,7 +24,7 @@ export default function Home() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-lg font-semibold">Welcome</h1>
+      <h1 className="text-lg font-semibold">Welcome<InfoTip>Each agent belongs to its owner. Others reach it only through a time-limited share.</InfoTip></h1>
       {err && (
         <div className="flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
           <AlertTriangle size={14} /> {err}
@@ -47,9 +48,6 @@ export default function Home() {
           </div>
         </CardContent>
       </Card>
-      <p className="text-xs text-muted-foreground">
-        Each agent belongs to its owner; another user reaches it only through a time-limited share.
-      </p>
     </div>
   );
 }

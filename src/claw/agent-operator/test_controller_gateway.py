@@ -43,7 +43,7 @@ class AllowedTest(unittest.TestCase):
 class RouteTest(unittest.TestCase):
     def setUp(self):
         _with_grants([])
-        self.route, self.policy, self.session, self.grant = C._gw_objects("lab", spec("alice"))
+        self.route, self.policy, self.session = C._gw_objects("lab", spec("alice"))
 
     def test_the_route_is_the_agent_path_and_strips_the_user_s_credentials(self):
         rules = self.route["spec"]["rules"]
@@ -51,7 +51,8 @@ class RouteTest(unittest.TestCase):
         for r in rules:
             self.assertIn({"type": "RequestHeaderModifier", "requestHeaderModifier": {"remove": ["Authorization", "Cookie"]}},
                           r["filters"])
-            self.assertEqual(r["backendRefs"], [{"name": "lab", "namespace": "agent-alice-lab", "port": 18789}])
+            # The OpenShell gateway, which relays to the agent's sandbox (test_controller_openshell).
+            self.assertEqual(r["backendRefs"][0]["name"], "agent-operator-openshell")
 
     def test_the_policy_signs_in_verifies_and_denies_by_default(self):
         p = self.policy["spec"]
@@ -74,11 +75,6 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(s["targetRefs"], [{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute",
                                             "name": "agent-alice-lab", "sectionName": "dashboard"}])
         self.assertEqual(s["timeout"]["http"]["maxStreamDuration"], C.GW_DASHBOARD_SESSION)
-
-    def test_only_this_route_may_reach_only_this_service(self):
-        self.assertEqual(self.grant["metadata"]["namespace"], "agent-alice-lab")
-        self.assertEqual(self.grant["spec"]["to"], [{"group": "", "kind": "Service", "name": "lab"}])
-        self.assertEqual(self.grant["spec"]["from"][0]["namespace"], C.OPERATOR_NAMESPACE)
 
 
 class _Api(_Grants):
@@ -109,7 +105,7 @@ class ApplyOrderTest(unittest.TestCase):
 
     def test_the_policy_is_written_before_the_route(self):
         api = self._apply(policy_fails=False)
-        self.assertEqual(api.written, ["SecurityPolicy", "HTTPRoute", "BackendTrafficPolicy", "ReferenceGrant"])
+        self.assertEqual(api.written, ["SecurityPolicy", "HTTPRoute", "BackendTrafficPolicy"])
         self.assertEqual(api.deleted, [])
 
     def test_no_route_is_left_without_its_policy(self):

@@ -1,7 +1,7 @@
 # Copyright (C) 2025-2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 #
-# EAT overlay for the upstream OpenShell Helm chart (oci://ghcr.io/nvidia/openshell/helm-chart).
+# EAT overlay for the upstream OpenShell Helm chart (oci://quay.io/ai-openshell/charts/openshell).
 # Namespace, image tag, proxy, auth and node placement are set by the openshell role.
 
 global:
@@ -11,6 +11,24 @@ global:
 server:
   # Upstream default sends anonymous usage telemetry; enterprise deployments opt out.
   telemetryEnabled: false
+  drivers:
+    kubernetes:
+      # Workspaces are pre-provisioned namespaces (operatorNamespaceLabel is set by the role).
+      workspaceMode: operator
+
+# The gateway release only; each workspace namespace gets the openshell-workspace chart.
+workspaceResources:
+  enabled: false
+
+gatewayConfig:
+  # Agents are reached through the gateway's sandbox service URLs (the platform gateway's
+  # /gw route); the chart turns these off for Kubernetes since 0.1.10.
+  openshell.gateway:
+    enable_gateway_service_routing: true
+  openshell.drivers.kubernetes:
+    # Sandboxes in the ambient mesh opt out of ztunnel's DNS capture, which the sandbox
+    # runtime's DNS self-check rejects (the agent operator sets it on its agents).
+    allowed_pod_annotations: ["ambient.istio.io/dns-capture"]
 
 # Agent Sandbox CRDs/controller come from deploy_agent_sandbox; fail fast if absent.
 agentSandbox:

@@ -48,6 +48,8 @@ class DerivedNamesTest(unittest.TestCase):
 
 
 class _Adapter:
+    harnesses = {"openclaw": object()}
+
     def create(self, ctx):
         raise AssertionError("reconcile continued past a guard")
 
@@ -56,9 +58,8 @@ class ReconcileGuardTest(unittest.TestCase):
     """Guards run before anything touches the cluster, so these run offline."""
 
     def setUp(self):
-        self.saved = C.ADAPTER
+        self.addCleanup(setattr, C, "ADAPTER", C.ADAPTER)
         C.ADAPTER = _Adapter()
-        self.addCleanup(setattr, C, "ADAPTER", self.saved)
 
     def _reconcile(self, name, username, namespace=None):
         patch, logger = Patch(), Logger()
@@ -169,11 +170,9 @@ class PermissionScopeTest(unittest.TestCase):
         self.assertIn("tools:memory.read", granted)
 
     def test_server_prefixed_names_and_globs_deny_too(self):
-        granted = C._granted_permission_scopes(
-            {"toolsDeny": ["github__create_issue", "github__add_issue_comment", "*branch",
-                           "commit_file", "create_pull_request", "mark_pr_ready"]})
-        self.assertNotIn("tools:github.write", granted)
-        self.assertIn("tools:github.read", granted)
+        granted = C._granted_permission_scopes({"toolsDeny": ["memory__memory_read", "*_tiers"]})
+        self.assertNotIn("tools:memory.read", granted)
+        self.assertIn("tools:memory.write", granted)
 
     def test_no_deny_grants_everything(self):
         self.assertEqual(set(C._granted_permission_scopes({})), set(C.PERMISSION_SCOPES))

@@ -11,6 +11,7 @@ export interface ToolEntitlement {
   allowedRoles?: string[];
   aliasSkills?: string[];
   alwaysOn?: boolean;
+  owner?: string;  // a user's own connection: theirs alone
 }
 
 // Names in allowedRoles that are not roles here; reported, never fatal to a listing.
@@ -20,6 +21,7 @@ export function unknownRolesIn(tool: ToolEntitlement): string[] {
 
 // "" when allowed. No allowedRoles = unrestricted; only unknown names = nobody (a typo fails closed).
 export function toolDenial(ctx: SecurityContext, tool: ToolEntitlement): string {
+  if (tool.owner && tool.owner !== ctx.username) return `forbidden: tool '${tool.skill}' is another user's connection`;
   const declared = tool.allowedRoles ?? [];
   if (!declared.length) return "";
   const known = declared.filter((r) => rankOf(String(r)) > 0);

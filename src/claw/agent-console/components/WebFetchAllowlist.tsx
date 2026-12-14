@@ -8,32 +8,41 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
-// One copy of the explanation, so the create form and the detail page can't
-// describe the same field differently.
-export function WebFetchAllowlistHint() {
-  return (
-    <p className="text-xs text-muted-foreground">
-      Domains this agent&apos;s built-in web_fetch tool may reach.{" "}
-      <strong>Until you add one, web_fetch reaches nothing</strong> — the tool is still wired, but
-      every request is refused. Egress is opt-in per agent. Adding a domain (e.g.{" "}
-      <code className="rounded bg-muted px-1 py-0.5">github.com</code>) also allows its subdomains
-      (e.g. <code className="rounded bg-muted px-1 py-0.5">api.github.com</code>) — no separate entry
-      needed. Enforced by a per-agent proxy, not by the agent pod itself.
-    </p>
-  );
-}
+// One copy of each explanation, so the create form and the detail page can't describe the
+// same field differently: what may be entered, and what may not.
+export const WEB_FETCH_HINT =
+  "Websites the agent may open, e.g. github.com (its subdomains are included). Empty: no internet. " +
+  "Not allowed: * , *.com, IP addresses or URLs. Changes apply at once.";
+export const MODEL_HINT =
+  "A gateway and one of the models it serves now. GenAI Gateway (LiteLLM) adds budgets and the " +
+  "safety filter; AI Gateway goes to the model directly.";
+export const TOOLS_DENY_HINT = "Tool names or patterns the agent may not call, e.g. <server>__merge_pull_request, <server>__* (all of that server's tools) or exec.";
+export const WORKSPACE_HINT = "A folder of files the agent starts with, e.g. AGENTS.md, SOUL.md, skills/<name>/SKILL.md.";
+
+// As the API checks: a domain of two or more labels, the last not a number. OpenShell refuses
+// "*", "**" and wildcard top-level domains; "*.x.com" is x.com, whose subdomains come with it.
+const DOMAIN_RE = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/;
+const asDomain = (raw: string) => {
+  const d = raw.trim().toLowerCase().replace(/\.$/, "").replace(/^\*\*?\./, "");
+  return DOMAIN_RE.test(d) ? d : undefined;
+};
 
 export default function WebFetchAllowlist({
   domains, onChange,
 }: { domains: string[]; onChange: (next: string[]) => void }) {
   const [d, setD] = useState("");
-  const openInternet = domains.includes("*");
+  const [problem, setProblem] = useState("");
 
   function add(raw: string) {
-    // Lowercased and trimmed, as the proxy compares lowercase hosts.
-    const v = raw.trim().toLowerCase();
-    if (!v || domains.includes(v)) return;
-    onChange([...domains, v]);
+    if (!raw.trim()) return;
+    const v = asDomain(raw);
+    if (!v) {
+      setProblem(`'${raw.trim()}' is not a domain such as github.com. Every site (*) or a whole top-level `
+        + "domain (*.com) cannot be allowed: list each site.");
+      return;
+    }
+    setProblem("");
+    if (!domains.includes(v)) onChange([...domains, v]);
     setD("");
   }
   function remove(v: string) {
@@ -48,7 +57,7 @@ export default function WebFetchAllowlist({
           <TableBody>
             {domains.map((v) => (
               <TableRow key={v}>
-                <TableCell>{v === "*" ? "* (every destination)" : v}</TableCell>
+                <TableCell>{asDomain(v) ? v : `${v} (not a domain: remove it)`}</TableCell>
                 <TableCell>
                   <Button type="button" size="sm" variant="destructive" onClick={() => remove(v)}>Remove</Button>
                 </TableCell>
@@ -60,24 +69,13 @@ export default function WebFetchAllowlist({
       <div className="mt-2 flex gap-2">
         <Input
           type="text" placeholder="github.com" value={d}
-          onChange={(e) => setD(e.target.value)}
+          onChange={(e) => { setD(e.target.value); setProblem(""); }}
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(d); } }}
           className="flex-1"
         />
         <Button type="button" variant="outline" onClick={() => add(d)}>+ Add domain</Button>
-        {/* "*" is reachable in one click but never preselected: it is a
-            deliberate widening to the whole internet, not a starting point. */}
-        {!openInternet && (
-          <Button type="button" variant="outline" onClick={() => add("*")}>Allow all (*)</Button>
-        )}
       </div>
-      {openInternet && (
-        <p className="mt-2 text-xs text-destructive">
-          <strong>*</strong> lets this agent fetch any destination on the internet. Still routed
-          through its own proxy, so it is not a NetworkPolicy bypass — but nothing is filtered.
-          Remove it and list the domains the agent actually needs.
-        </p>
-      )}
+      {problem && <p className="mt-2 text-xs text-destructive">{problem}</p>}
     </>
   );
 }

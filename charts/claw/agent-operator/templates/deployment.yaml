@@ -29,6 +29,8 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
+        # The OpenShell client certificate is mounted 0440: readable by this group only.
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       {{- with .Values.affinity }}
@@ -59,7 +61,6 @@ spec:
             - {name: GW_OIDC_CLIENT_ID, value: {{ .Values.gatewayRoute.oidcClientId | quote }}}
             - {name: GW_OIDC_SECRET, value: {{ .Values.gatewayRoute.oidcSecret | quote }}}
             - {name: GW_DASHBOARD_SESSION, value: {{ .Values.gatewayRoute.dashboardSession | quote }}}
-            - {name: GATEWAY_TRUSTED_PROXIES, value: {{ .Values.gatewayRoute.trustedProxies | quote }}}
             - {name: MCP_AUDIENCES, value: {{ .Values.keycloak.mcpAudiences | quote }}}
             - name: KEYCLOAK_CLIENT_ID
               valueFrom: {secretKeyRef: {name: {{ .Values.keycloak.credentialsSecret }}, key: client-id}}
@@ -72,9 +73,6 @@ spec:
             - {name: EMBEDDING_DIM, value: {{ .Values.memory.embeddingDim | quote }}}
             - {name: MEMORY_RETAIN_ON_DELETE, value: {{ .Values.memory.retainOnDelete | quote }}}
             - {name: SANDBOX_NAMESPACE, value: {{ .Values.sandboxNamespace | quote }}}
-            - {name: OPENCLAW_IMAGE, value: {{ $a.openclaw.image | quote }}}
-            - {name: OPENCLAW_TAG, value: {{ $a.openclaw.tag | quote }}}
-            - {name: OPENCLAW_DIGEST, value: {{ $a.openclaw.digest | quote }}}
             - {name: AGENT_TIMEOUT_SECONDS, value: {{ $a.timeoutSeconds | quote }}}
             - {name: MODEL_PROVIDER, value: {{ $a.model.provider | quote }}}
             - {name: MODEL_ID, value: {{ required "agents.model.id is required" $a.model.id | quote }}}
@@ -82,7 +80,6 @@ spec:
             - {name: MODEL_BASE_URL, value: {{ $a.model.baseUrl | quote }}}
             - {name: MODEL_CONTEXT_WINDOW, value: {{ $a.model.contextWindow | quote }}}
             - {name: MODEL_ALLOW_PRIVATE_NETWORK, value: {{ $a.model.allowPrivateNetwork | quote }}}
-            - {name: COMPACTION_RESERVE_TOKENS, value: {{ $a.compactionReserveTokens | quote }}}
             - {name: EMBEDDING_BASE_URL, value: {{ $a.embedding.baseUrl | quote }}}
             - {name: EMBEDDING_MODEL, value: {{ $a.embedding.model | quote }}}
             - {name: CONTROL_UI_ALLOWED_ORIGINS, value: {{ $a.controlUiAllowedOrigins | quote }}}
@@ -99,15 +96,38 @@ spec:
             - {name: POD_SECURITY_ENABLED, value: {{ $i.podSecurity.enabled | quote }}}
             - {name: POD_SECURITY_LEVEL, value: {{ $i.podSecurity.level | quote }}}
             - {name: MAX_AGENTS_PER_OWNER, value: {{ $i.maxAgentsPerOwner | quote }}}
-            - {name: WEB_FETCH_PROXY_ENABLED, value: {{ .Values.webFetchProxy.enabled | quote }}}
-            - {name: WEB_FETCH_PROXY_PORT, value: {{ .Values.webFetchProxy.port | quote }}}
-            - {name: WEB_FETCH_PROXY_HTTP_PROXY, value: {{ .Values.webFetchProxy.httpProxy | quote }}}
-            - {name: WEB_FETCH_PROXY_HTTPS_PROXY, value: {{ .Values.webFetchProxy.httpsProxy | quote }}}
-            - {name: WEB_FETCH_PROXY_NO_PROXY, value: {{ .Values.webFetchProxy.noProxy | quote }}}
-            # The per-agent proxies run from this same image.
+            # The per-agent identity proxy runs from this same image.
             - {name: PROXY_IMAGE, value: {{ $image | quote }}}
             - {name: IDENTITY_PROXY_PORT_BASE, value: {{ .Values.identityProxy.portBase | quote }}}
             - {name: IDENTITY_PROXY_PORT_SPAN, value: {{ .Values.identityProxy.portSpan | quote }}}
+            {{- with .Values.openshell }}
+            - {name: OPENSHELL_ENDPOINT, value: {{ printf "%s.%s.svc.cluster.local:8080" .service .namespace | quote }}}
+            - {name: OPENSHELL_TLS_DIR, value: /etc/openshell-tls}
+            - {name: OPENSHELL_NAMESPACE, value: {{ .namespace | quote }}}
+            - {name: OPENSHELL_SERVICE, value: {{ .service | quote }}}
+            - {name: OPENSHELL_RELEASE_NAME, value: {{ .releaseName | quote }}}
+            - {name: OPENSHELL_SERVICE_ACCOUNT, value: {{ .serviceAccount | quote }}}
+            - {name: OPENSHELL_WORKSPACE_CLUSTER_ROLE, value: agent-operator-openshell-workspace}
+            - {name: OPENSHELL_WORKSPACE_LABEL, value: {{ .workspaceLabel | quote }}}
+            - {name: OPENSHELL_SERVICE_DOMAIN, value: {{ .serviceDomain | quote }}}
+            - {name: OPENSHELL_SANDBOX_IMAGE, value: {{ required "openshell.sandboxImage is required" .sandboxImage | quote }}}
+            - {name: OPENSHELL_PROVIDER_NAME, value: {{ .providerName | quote }}}
+            - {name: OPENSHELL_PROVIDER_TYPE, value: {{ .providerType | quote }}}
+            - {name: OPENSHELL_MODEL_KEY_SECRET, value: {{ .modelKeySecret | quote }}}
+            - {name: OPENSHELL_MODEL_BASE_URL, value: {{ .modelBaseUrl | quote }}}
+            - {name: OPENSHELL_PYPI_ENABLED, value: {{ .pypi | quote }}}
+            - {name: OPENSHELL_SANDBOX_RESOURCES, value: {{ .sandboxResources | toJson | quote }}}
+            - {name: OPENSHELL_AI_GATEWAY_URL, value: {{ .aiGatewayUrl | quote }}}
+            - {name: OPENSHELL_MODEL_SERVER_URL, value: {{ .modelServerUrl | quote }}}
+            {{- if .litellmAdminSecret }}
+            - name: LITELLM_ADMIN_KEY
+              valueFrom: {secretKeyRef: {name: {{ .litellmAdminSecret }}, key: api_key}}
+            {{- end }}
+            - {name: OPENSHELL_AGENT_TPM_LIMIT, value: {{ .agentTpmLimit | quote }}}
+            - {name: OPENSHELL_AGENT_RPM_LIMIT, value: {{ .agentRpmLimit | quote }}}
+            - {name: OPENSHELL_USER_TPM_LIMIT, value: {{ .userTpmLimit | quote }}}
+            - {name: OPENSHELL_USER_RPM_LIMIT, value: {{ .userRpmLimit | quote }}}
+            {{- end }}
           ports:
             - {name: health, containerPort: 8080}
           livenessProbe:
@@ -121,5 +141,8 @@ spec:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
+            - {name: openshell-tls, mountPath: /etc/openshell-tls, readOnly: true}
       volumes:
         - {name: tmp, emptyDir: {sizeLimit: 64Mi}}
+        - name: openshell-tls
+          secret: {secretName: {{ .Values.openshell.clientTlsSecret }}, defaultMode: 0440}

@@ -56,10 +56,11 @@ pgvector_storage_size: "20Gi"
 
 # --- Agent Sandbox ---
 agent_sandbox_namespace: "agent-sandbox-system"   # fixed: the upstream manifests and sandbox templates use this namespace
-agent_sandbox_version: "v1.0.10"
+agent_sandbox_version: "v1.0.13"
 
 # --- OpenShell  ---
-openshell_enabled: false
+# claw agents run in OpenShell sandboxes, so claw turns it on.
+openshell_enabled: "{{ claw_enabled | bool }}"
 openshell_oidc_issuer: ""   # OIDC login (e.g. a Keycloak realm URL); empty = single-admin via kubectl port-forward
 # Sandboxes run outside the Istio mesh, so with OpenShell on the inference layer's
 # LiteLLM admits them from the pod network on its API port; they still use the minted
@@ -84,13 +85,9 @@ litellm_allowed_namespaces:
 keycloak_agent_realm: "agent-toolkit"
 
 # --- claw: persistent OpenClaw agents (optional — disabled by default) ---
-# Turns on the OpenClaw operator. See docs/claw.md.
+# Turns on the agent operator and OpenShell, which runs the agents. See docs/claw.md.
 claw_enabled: false
 # In-cluster image registry (platform; Kubespray add-on). Claw pushes its locally built images
 # here. It only takes effect when Kubespray provisions the cluster, so it stays on even while
 # claw is off, so that claw can be turned on later without reinstalling the cluster.
 kubernetes_registry_enabled: true
-# Pinned release; bump the version and both digests together (see the role defaults).
-openclaw_operator_version: "0.38.3"
-openclaw_operator_digest: "sha256:a5c71a40098baac5e8fe5ffacf97bb9593c0b67712628b21af67b580929fa51a"
-openclaw_operator_image_digest: "sha256:ca7ad419da6cfa6de5d088be2ee4af3be0120f735741b30652676dadce2f690d"
