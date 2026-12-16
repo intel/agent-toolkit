@@ -1,10 +1,9 @@
 # Copyright (C) 2025-2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 # ---------------------------------------------------------------------------
-# Standalone Redis 8 — shared memory backend for agentic workloads
+# Standalone Redis Stack — shared memory backend for agentic workloads
 #
-# Deployed into the `redis` namespace as a single instance of open-source Redis 8,
-# which has search, JSON and the FLAT / HNSW / SVS-VAMANA vector indexes built in.
+# Deployed into the `redis` namespace as a single instance with RediSearch.
 # Access requires a password, and the Service is ClusterIP — reachable only
 # from inside the cluster. After deployment the in-cluster URL is:
 #
@@ -22,19 +21,10 @@
 # and a StatefulSet selector cannot change on upgrade, so keep it as is.
 name: redis-stack-server
 
-# Official open-source Redis 8: search (with the SVS-VAMANA vector index), JSON,
-# Bloom and TimeSeries are built in.
 image:
-  repository: redis
-  tag: "8.10.3"
+  repository: redis/redis-stack-server
+  tag: "7.4.0-v8"
   pullPolicy: Always
-
-# The redis image switches to its `redis` user only when started as root; the
-# container drops every capability, so start it as that user directly.
-securityContext:
-  runAsUser: 999
-  runAsGroup: 999
-  fsGroup: 999
 
 port: 6379
 replicas: 1

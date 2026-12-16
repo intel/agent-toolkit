@@ -63,7 +63,6 @@ Edit YAML under `env/local/` and re-run `install`.
 | [Agent sandbox](reference/agent-sandbox.md) | Isolated pods for agent-generated code |
 | [OpenShell](reference/openshell.md) | Policy around that code (off by default) |
 | [KubeRay](reference/kuberay.md) | Ray jobs in the cluster (off by default) |
-| [SVS-VAMANA vector index](reference/redis-svs-vamana.md) | When and how agents use the SVS-VAMANA vector index in the shared Redis 8 |
 
 To report a bug or change the toolkit, see [Contributing](../CONTRIBUTING.md).
 
