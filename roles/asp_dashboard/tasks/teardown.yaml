@@ -37,6 +37,19 @@
     gateway_publish_host: "{{ agentsysperf_dashboard_hostname }}"
     gateway_publish_mode: subdomain
 
+# Started from "Run an experiment": plain Jobs, not Helm releases (they expire a day after
+# they finish).
+- name: "asp_dashboard | teardown | Experiments"
+  kubernetes.core.k8s:
+    state: absent
+    api_version: batch/v1
+    kind: Job
+    namespace: "{{ agentsysperf_sandbox_namespace }}"
+    label_selectors: [agentsysperf.intel.com/experiment]
+    delete_options:
+      propagationPolicy: Background
+  failed_when: false
+
 - name: "asp_dashboard | teardown | Dashboard release"
   kubernetes.core.helm:
     name: "{{ agentsysperf_dashboard_release }}"

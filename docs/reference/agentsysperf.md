@@ -50,6 +50,8 @@ helm install ladder deploy/chart -n agent-sandbox-system -f deploy/chart/presets
 
 The presets are described in AgentSysPerf's `docs/TOOLKIT_ONBOARDING.md`. Runs are yours: `helm uninstall <name>` when done; results stay in the store.
 
+Or from the dashboard: **Run an experiment** starts a smoke test or a scored task (no agent, or a live agent on the model above) as a Job in `agent-sandbox-system`, one at a time. Anyone the dashboard's sign-in admits can start one. The Job is deleted a day after it finishes; the results stay in the store.
+
 ## Remove
 
 ```bash
@@ -64,7 +66,7 @@ This removes AgentSysPerf and leaves the rest of the toolkit running: the dashbo
 |---|---|
 | `asp_platform` | Preflight; the results database `aspdb` on pgvector and Secret `asp-pg-dsn`; a non-admin LiteLLM key (`asp-litellm-key`); the driver's ServiceAccount and RBAC (`asp-runner`); the router token, for a ServiceAccount with no rights (`agentsysperf-router-client`); Langfuse keys, a Pushgateway and Grafana dashboards; the cluster contract (ConfigMap `asp-cluster-env`) every run reads |
 | `asp_images` | Builds the driver and dashboard images once with a pinned BuildKit, loads them on every node, labels the nodes (`agentsysperf.intel.com/images`) |
-| `asp_dashboard` | The dashboard, published on the gateway with Keycloak sign-in |
+| `asp_dashboard` | The dashboard, published on the gateway with Keycloak sign-in, and its "Run an experiment" page (Jobs in `agent-sandbox-system`) |
 
 The `agent-sysperf` namespace is in the ambient mesh. Task pods are not: AgentSysPerf labels them `istio.io/dataplane-mode: none`.
 
@@ -93,5 +95,5 @@ In `env/<env>/config.agent-toolkit.yaml`:
 - **Images are built on the nodes** until AgentSysPerf publishes them; then set `agentsysperf_image_source: registry`. Building copies the images to the other nodes one at a time, through the installer host.
 - **Measurement-grade CPU pinning:** runs use the toolkit's NRI policies. AgentSysPerf's `apply.sh` stays a manual step.
 - **No internet and no proxy:** task pods cannot install their runtime. Use the site proxy until AgentSysPerf ships a prebuilt runtime or a local package index.
-- **Failed run pods block toolkit re-installs:** the agent-toolkit install waits for every pod in `agent-sandbox-system`. `helm uninstall` failed runs before installing again.
-- **Not supported:** OpenShift, `routing_mode: path` while the dashboard is on, the dashboard's "Run an experiment" page, and AgentSysPerf's hardware-counter layers (they need its role observers and node kernel settings).
+- **Failed run pods block toolkit re-installs:** the agent-toolkit install waits for every pod in `agent-sandbox-system`. `helm uninstall` failed runs, and delete failed experiments (`kubectl -n agent-sandbox-system delete job -l agentsysperf.intel.com/experiment`), before installing again.
+- **Not supported:** OpenShift, `routing_mode: path` while the dashboard is on, AgentSysPerf's hardware-counter layers (they need its role observers and node kernel settings).

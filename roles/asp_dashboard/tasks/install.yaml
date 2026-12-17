@@ -35,9 +35,11 @@
       baseUrlPath: ""
       ingress:
         enabled: false
-      # The gateway-only policy above admits the gateway; the chart's would admit ingress-nginx.
+      # The launcher needs the chart's policy: it admits the gateway's proxy pods, and the
+      # gateway-only policy above adds the mesh port and the mesh's health checks.
       networkPolicy:
-        enabled: false
+        enabled: true
+        from: "{{ [_gw_proxy_peer] }}"
       persistence:
         mode: ephemeral
       postgresql:
@@ -54,10 +56,16 @@
         tag: "{{ _asp_dashboard_tag }}"
         pullPolicy: IfNotPresent
       nodeSelector: "{{ _asp_node_selector }}"
+      # "Run an experiment": fixed experiments started as driver Jobs where every run goes.
+      # The gateway signs people in (the sign-in groups below), so the chart's Ingress
+      # login is not used. The in-pod launcher runs on the dashboard's own host: off.
       launchEnabled: false
       launch:
         jobs:
-          enabled: false
+          enabled: true
+          gatewayLogin: true
+          namespace: "{{ agentsysperf_sandbox_namespace }}"
+          liveModel: "{{ agentsysperf_llm_model }}"
     wait: true
     timeout: "{{ asp_dashboard_helm_timeout }}"
 
