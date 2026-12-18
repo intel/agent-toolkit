@@ -4,8 +4,8 @@
 # OpenShell provider profile for the EAT GenAI Gateway (LiteLLM, OpenAI-compatible).
 # GENAI_HOST / GENAI_PORT are substituted by the openshell role.
 id: eat-genai-gateway
-display_name: EAT GenAI Gateway (LiteLLM)
-description: Intel® Enterprise Agent Toolkit LiteLLM gateway (OpenAI-compatible)
+display_name: ATK GenAI Gateway (LiteLLM)
+description: Intel® Agent Toolkit LiteLLM gateway (OpenAI-compatible)
 category: inference
 inference_capable: true
 credentials:

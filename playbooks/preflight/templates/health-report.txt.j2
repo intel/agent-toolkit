@@ -22,7 +22,7 @@
 {%- set current = (all_layers | select('in', current_layers) | list) if current_layers else all_layers -%}
 {%- set previous = (all_layers | reject('in', current_layers) | list) if current_layers else [] -%}
 {%- set bar = '=' * 60 -%}{%- set rule = '-' * 60 -%}
-{%- set ns.lines = [bar, '  Intel® AI for Enterprise — Stack Health Report', bar] -%}
+{%- set ns.lines = [bar, '  Intel® Agent Toolkit — Stack Health Report', bar] -%}
 {%- for l in current -%}
   {%- set n = names.get(l, l) -%}
   {%- set ns.lines = ns.lines + ['  ' ~ n ~ ' ' * ([1, 38 - n | length] | max) ~ fmt(st[l], ev[l])] -%}
