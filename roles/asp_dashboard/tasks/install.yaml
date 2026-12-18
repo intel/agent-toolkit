@@ -25,50 +25,6 @@
     gateway_backend_ports: ["{{ asp_dashboard_port }}"]
     gateway_backend_policy_name: "{{ _asp_dash_name }}-gateway-only"
 
-- name: "asp_dashboard | Dashboard release"
-  kubernetes.core.helm:
-    name: "{{ agentsysperf_dashboard_release }}"
-    chart_ref: "{{ _asp_repo }}/deploy/dashboard/chart"
-    release_namespace: "{{ agentsysperf_namespace }}"
-    values:
-      fullnameOverride: "{{ _asp_dash_name }}"
-      baseUrlPath: ""
-      ingress:
-        enabled: false
-      # The launcher needs the chart's policy: it admits the gateway's proxy pods, and the
-      # gateway-only policy above adds the mesh port and the mesh's health checks.
-      networkPolicy:
-        enabled: true
-        from: "{{ [_gw_proxy_peer] }}"
-      persistence:
-        mode: ephemeral
-      postgresql:
-        urlSecret:
-          secretName: asp-pg-dsn
-      envFrom:
-        - configMapRef:
-            name: asp-cluster-env
-        - secretRef:
-            name: asp-langfuse
-            optional: true
-      image:
-        repository: "{{ _asp_dashboard_repository }}"
-        tag: "{{ _asp_dashboard_tag }}"
-        pullPolicy: IfNotPresent
-      nodeSelector: "{{ _asp_node_selector }}"
-      # "Run an experiment": fixed experiments started as driver Jobs where every run goes.
-      # The gateway signs people in (the sign-in groups below), so the chart's Ingress
-      # login is not used. The in-pod launcher runs on the dashboard's own host: off.
-      launchEnabled: false
-      launch:
-        jobs:
-          enabled: true
-          gatewayLogin: true
-          namespace: "{{ agentsysperf_sandbox_namespace }}"
-          liveModel: "{{ agentsysperf_llm_model }}"
-    wait: true
-    timeout: "{{ asp_dashboard_helm_timeout }}"
-
 - name: "asp_dashboard | Publish {{ _asp_dash_host }}"
   ansible.builtin.include_role:
     name: gateway
@@ -143,6 +99,53 @@
       client_secret_name: "{{ _asp_dash_name }}-sso"
       redirect_url: "https://{{ _asp_dash_host }}/oauth2/callback"
       allowed_groups: "{{ agentsysperf_dashboard_allowed_groups or [keycloak_client_admin_group] }}"
+
+# Last, after its route has its sign-in policy: a route with no policy of its own falls
+# back to the gateway's, which accepts any inference token. Until here the route has
+# nothing behind it.
+- name: "asp_dashboard | Dashboard release"
+  kubernetes.core.helm:
+    name: "{{ agentsysperf_dashboard_release }}"
+    chart_ref: "{{ _asp_repo }}/deploy/dashboard/chart"
+    release_namespace: "{{ agentsysperf_namespace }}"
+    values:
+      fullnameOverride: "{{ _asp_dash_name }}"
+      baseUrlPath: ""
+      ingress:
+        enabled: false
+      # The launcher needs the chart's policy: it admits the gateway's proxy pods, and the
+      # gateway-only policy above adds the mesh port and the mesh's health checks.
+      networkPolicy:
+        enabled: true
+        from: "{{ [_gw_proxy_peer] }}"
+      persistence:
+        mode: ephemeral
+      postgresql:
+        urlSecret:
+          secretName: asp-pg-dsn
+      envFrom:
+        - configMapRef:
+            name: asp-cluster-env
+        - secretRef:
+            name: asp-langfuse
+            optional: true
+      image:
+        repository: "{{ _asp_dashboard_repository }}"
+        tag: "{{ _asp_dashboard_tag }}"
+        pullPolicy: IfNotPresent
+      nodeSelector: "{{ _asp_node_selector }}"
+      # "Run an experiment": fixed experiments started as driver Jobs where every run goes.
+      # The gateway signs people in (the sign-in groups above), so the chart's Ingress
+      # login is not used. The in-pod launcher runs on the dashboard's own host: off.
+      launchEnabled: false
+      launch:
+        jobs:
+          enabled: true
+          gatewayLogin: true
+          namespace: "{{ agentsysperf_sandbox_namespace }}"
+          liveModel: "{{ agentsysperf_llm_model }}"
+    wait: true
+    timeout: "{{ asp_dashboard_helm_timeout }}"
 
 - name: "asp_dashboard | Ready"
   ansible.builtin.debug:

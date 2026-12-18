@@ -8,6 +8,17 @@
 ---
 # The portal entry lives in the gateway's ConfigMap, which labels never take back; the
 # rest is here for an env no install labelled. Safe when nothing was installed.
+# The route before its sign-in policy: without the policy it would fall back to the
+# gateway's, which accepts any inference token.
+- name: "asp_dashboard | teardown | Route"
+  kubernetes.core.k8s:
+    state: absent
+    api_version: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    name: "{{ agentsysperf_dashboard_release }}-dashboard"
+    namespace: "{{ agentsysperf_namespace }}"
+  failed_when: false
+
 - name: "asp_dashboard | teardown | Sign-in policy"
   ansible.builtin.include_role:
     name: gateway
@@ -17,15 +28,6 @@
     gateway_route_namespace: "{{ agentsysperf_namespace }}"
     gateway_route_policy_name: "{{ agentsysperf_dashboard_release }}-dashboard-sso"
     gateway_route_state: absent
-
-- name: "asp_dashboard | teardown | Route"
-  kubernetes.core.k8s:
-    state: absent
-    api_version: gateway.networking.k8s.io/v1
-    kind: HTTPRoute
-    name: "{{ agentsysperf_dashboard_release }}-dashboard"
-    namespace: "{{ agentsysperf_namespace }}"
-  failed_when: false
 
 - name: "asp_dashboard | teardown | Unpublish {{ agentsysperf_dashboard_hostname }}"
   ansible.builtin.include_role:
