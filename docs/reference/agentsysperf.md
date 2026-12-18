@@ -83,7 +83,7 @@ In `env/<env>/config.agent-toolkit.yaml`:
 | `agentsysperf_task_egress` | `direct` | `direct` (with `agentsysperf_public_nameservers`) or `proxy` (the site proxy, by address) |
 | `agentsysperf_image_source` | `build` | `build` on the nodes, or `registry` with `agentsysperf_registry` and `agentsysperf_image_tag` |
 | `agentsysperf_dashboard_enabled` | `true` | The dashboard and its route |
-| `agentsysperf_dashboard_allowed_groups` | `[]` | Keycloak groups that may sign in; empty: the platform admin group |
+| `agentsysperf_dashboard_allowed_groups` | `[]` | Keycloak groups that may sign in, and so start experiments; empty: the platform admin group |
 | `agentsysperf_llm_model` | first of `llm_services_autodeploy_models` | Model the driver calls through LiteLLM |
 | `agentsysperf_driver_node` | `""` | Pin the driver to a node |
 | `agentsysperf_sandbox_nodes` | `[]` | Task-pod nodes for run-streams ladders; empty: the driver's node |
@@ -95,5 +95,5 @@ In `env/<env>/config.agent-toolkit.yaml`:
 - **Images are built on the nodes** until AgentSysPerf publishes them; then set `agentsysperf_image_source: registry`. Building copies the images to the other nodes one at a time, through the installer host.
 - **Measurement-grade CPU pinning:** runs use the toolkit's NRI policies. AgentSysPerf's `apply.sh` stays a manual step.
 - **No internet and no proxy:** task pods cannot install their runtime. Use the site proxy until AgentSysPerf ships a prebuilt runtime or a local package index.
-- **Failed run pods block toolkit re-installs:** the agent-toolkit install waits for every pod in `agent-sandbox-system`. `helm uninstall` failed runs, and delete failed experiments (`kubectl -n agent-sandbox-system delete job -l agentsysperf.intel.com/experiment`), before installing again.
+- **Failed run pods block toolkit re-installs:** the agent-toolkit install waits for every pod in `agent-sandbox-system`. `helm uninstall` failed runs, and delete failed experiments, before installing again: when none is running, `kubectl -n agent-sandbox-system delete job -l agentsysperf.intel.com/experiment`.
 - **Not supported:** OpenShift, `routing_mode: path` while the dashboard is on, AgentSysPerf's hardware-counter layers (they need its role observers and node kernel settings).

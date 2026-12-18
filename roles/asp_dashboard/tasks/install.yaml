@@ -143,7 +143,7 @@
           enabled: true
           gatewayLogin: true
           namespace: "{{ agentsysperf_sandbox_namespace }}"
-          liveModel: "{{ agentsysperf_llm_model }}"
+          liveModel: "{{ agentsysperf_llm_model if _asp_has_litellm | bool else '' }}"   # as in the contract
     wait: true
     timeout: "{{ asp_dashboard_helm_timeout }}"
 
