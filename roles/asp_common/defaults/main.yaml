@@ -10,7 +10,7 @@
 # The AgentSysPerf source (charts, Dockerfiles, Grafana dashboards): agentsysperf_repo_url at
 # agentsysperf_version, cloned into the env; or a checkout of your own in agentsysperf_repo_dir.
 agentsysperf_repo_url: "https://github.com/intel/agentsysperf"
-agentsysperf_version: "v2.0.0rc5"   # rc5 or later on the Go sandbox router (agent-sandbox v1.0.12)
+agentsysperf_version: "v2.0.0rc7"   # rc7 or later: the dashboard chart's launch.jobs.gatewayLogin
 agentsysperf_repo_dir: ""
 
 agentsysperf_namespace: "agent-sysperf"
