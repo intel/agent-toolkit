@@ -77,7 +77,7 @@ In `env/<env>/config.agent-toolkit.yaml`:
 | Key | Default | Purpose |
 |---|---|---|
 | `agentsysperf_enabled` | `false` | Install AgentSysPerf with the toolkit |
-| `agentsysperf_version` | `v2.0.0rc7` | AgentSysPerf release whose source is fetched; `v2.0.0rc7` or later (the "Run an experiment" page behind the gateway sign-in) |
+| `agentsysperf_version` | `v2.0.0` | AgentSysPerf release whose source is fetched; `v2.0.0` or later (the "Run an experiment" page behind the gateway sign-in) |
 | `agentsysperf_repo_url` | `https://github.com/intel/agentsysperf` | Where it is fetched from |
 | `agentsysperf_repo_dir` | `""` | A checkout of your own instead of the fetch |
 | `agentsysperf_task_egress` | `direct` | `direct` (with `agentsysperf_public_nameservers`) or `proxy` (the site proxy, by address) |
