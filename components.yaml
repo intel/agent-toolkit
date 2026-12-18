@@ -48,3 +48,23 @@ components:
     layer: agent-toolkit
     enabled: "{{ kuberay_enabled | default(false) | bool }}"
     depends_on: []
+
+  # --- AgentSysPerf (agent benchmarking; optional — disabled by default) ---
+  # Switched off, nothing of it is planned: no source fetch, no install, no teardown.
+  - name: asp_platform
+    layer: agent-toolkit
+    enabled: "{{ agentsysperf_enabled | default(false) | bool }}"
+    teardown: both
+    depends_on: [pgvector, agent_sandbox]
+
+  - name: asp_images
+    layer: agent-toolkit
+    enabled: "{{ (agentsysperf_enabled | default(false) | bool) and (agentsysperf_image_source | default('build')) == 'build' }}"
+    teardown: both
+    depends_on: [asp_platform]
+
+  - name: asp_dashboard
+    layer: agent-toolkit
+    enabled: "{{ (agentsysperf_enabled | default(false) | bool) and (agentsysperf_dashboard_enabled | default(true) | bool) }}"
+    teardown: both
+    depends_on: [asp_platform, asp_images]
