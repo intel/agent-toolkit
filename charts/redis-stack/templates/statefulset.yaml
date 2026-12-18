@@ -24,10 +24,6 @@ spec:
     spec:
       terminationGracePeriodSeconds: 10
       securityContext:
-        runAsNonRoot: true
-        runAsUser: {{ .Values.securityContext.runAsUser }}
-        runAsGroup: {{ .Values.securityContext.runAsGroup }}
-        fsGroup: {{ .Values.securityContext.fsGroup }}
         seccompProfile:
           type: RuntimeDefault
       {{- with .Values.affinity }}
@@ -51,16 +47,15 @@ spec:
               containerPort: {{ .Values.port }}
               protocol: TCP
           {{- if .Values.auth.enabled }}
-          # The redis image passes these to redis-server; Kubernetes expands $(REDIS_PASSWORD).
-          args:
-            - "--requirepass"
-            - "$(REDIS_PASSWORD)"
           env:
             - name: REDIS_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ include "redis.secretName" . }}
                   key: REDIS_PASSWORD
+            # The redis-stack-server image passes REDIS_ARGS on to redis-server.
+            - name: REDIS_ARGS
+              value: "--requirepass $(REDIS_PASSWORD)"
           {{- end }}
           {{- with .Values.resources }}
           resources:

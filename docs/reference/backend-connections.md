@@ -34,7 +34,7 @@ Models are served behind the AI gateway as well as LiteLLM.
 ## Redis (short-term memory)
 <a id="redis"></a>
 
-Open-source Redis 8, with search, JSON and the FLAT, HNSW and SVS-VAMANA vector indexes built in; see [SVS-VAMANA vector index](redis-svs-vamana.md) to choose one. A password is required (the chart will not render without one). The Service is ClusterIP only: do not change it to NodePort.
+Redis Stack with RediSearch. A password is required (the chart will not render without one). The Service is ClusterIP only: do not change it to NodePort.
 
 | | |
 |---|---|
@@ -54,7 +54,7 @@ kubectl exec -n redis redis-stack-server-0 -- sh -c \
 
 The username `default` is required. `redis://:<password>@...` fails with `WRONGPASS` on Redis 6+.
 
-Redis with no password would let any client that can reach the port read session data and run Lua scripts. The chart refuses to render without a password.
+Redis with no password would let any client that can reach the port read session data and run Lua and JavaScript through RedisGears. The chart refuses to render without a password.
 
 Leave the Service as ClusterIP. NodePort or LoadBalancer would publish Redis on every node IP in the range 30000–32767. From outside the cluster, use `kubectl port-forward`.
 
