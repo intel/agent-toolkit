@@ -89,6 +89,7 @@ litellm_allowed_namespaces:
   - "{{ litellm_namespace | default('litellm') }}"
   - "{{ agent_sandbox_namespace }}"
   - "{{ kuberay_namespace }}"
+  - "{{ llm_services_mm_namespace | default('model-manager') }}"   # Headlamp model deploy Jobs register models with LiteLLM
 
 # --- Keycloak ---
 # Optional in LiteLLM mode: set keycloak_enabled: true for the realm.
