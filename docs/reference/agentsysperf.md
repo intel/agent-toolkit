@@ -92,7 +92,7 @@ In `env/<env>/config.agent-toolkit.yaml`:
 
 ## Known limitations
 
-- **The sandbox router ends a request after 30 s.** agent-sandbox v1.0.12's Go router answers HTTP 502 when a command's answer has not started by then. AgentSysPerf `v2.0.0rc5` and later wait for longer commands inside the task pod; `v2.0.0rc4` and earlier fail any command that runs longer than 30 s.
+- **The sandbox router ends a request after 30 s.** agent-sandbox v1.0.12's Go router answers HTTP 502 when a command's answer has not started by then. AgentSysPerf `v2.0.0` waits for longer commands inside the task pod.
 - **Images are built on the nodes** until AgentSysPerf publishes them; then set `agentsysperf_image_source: registry`. Building copies the images to the other nodes one at a time, through the installer host.
 - **Measurement-grade CPU pinning:** runs use the toolkit's NRI policies. AgentSysPerf's `apply.sh` stays a manual step.
 - **No internet and no proxy:** task pods cannot install their runtime. Use the site proxy until AgentSysPerf ships a prebuilt runtime or a local package index.
