@@ -34,6 +34,8 @@ On a running toolkit, add AgentSysPerf without the full agent-toolkit install:
 
 The install fetches the AgentSysPerf source at `agentsysperf_version` into `env/<env>/agentsysperf` (or uses your checkout in `agentsysperf_repo_dir`), builds the driver and dashboard images once and loads them on every node. The dashboard is at `https://agent-sysperf.<base_domain_name>/`, behind Keycloak sign-in for the platform admin group.
 
+AgentSysPerf ships the dashboard as a reference implementation, for demonstration and evaluation and not for production use; its supported product is the command-line tool.
+
 ## Run a benchmark
 
 From the fetched source:
@@ -90,7 +92,6 @@ In `env/<env>/config.agent-toolkit.yaml`:
 
 ## Known limitations
 
-- **The public AgentSysPerf repository has no 2.0 release yet.** Until it does, point `agentsysperf_repo_url` at a repository that has `agentsysperf_version`, or set `agentsysperf_repo_dir`.
 - **The sandbox router ends a request after 30 s.** agent-sandbox v1.0.12's Go router answers HTTP 502 when a command's answer has not started by then. AgentSysPerf `v2.0.0rc5` and later wait for longer commands inside the task pod; `v2.0.0rc4` and earlier fail any command that runs longer than 30 s.
 - **Images are built on the nodes** until AgentSysPerf publishes them; then set `agentsysperf_image_source: registry`. Building copies the images to the other nodes one at a time, through the installer host.
 - **Measurement-grade CPU pinning:** runs use the toolkit's NRI policies. AgentSysPerf's `apply.sh` stays a manual step.
