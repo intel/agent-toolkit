@@ -61,6 +61,15 @@
     - _asp_t_pgv.resources | default([]) | length > 0
     - _asp_t_pgv_secret.resources | default([]) | length > 0
 
+- name: "asp_platform | teardown | Drop the role {{ agentsysperf_store_user }}"
+  kubernetes.core.k8s_exec:
+    namespace: "{{ _asp_pgvector_ns }}"
+    pod: "{{ _asp_t_pgv.resources[0].metadata.name }}"
+    command: >-
+      psql -U {{ _asp_t_pgv_secret.resources[0].data.POSTGRES_USER | b64decode }}
+      -d postgres -c "DROP ROLE IF EXISTS {{ agentsysperf_store_user }}"
+  when: _asp_t_drop is not skipped
+
 - name: "asp_platform | teardown | Driver RBAC release"
   kubernetes.core.helm:
     name: asp-runner

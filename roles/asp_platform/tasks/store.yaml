@@ -29,16 +29,66 @@
   register: _asp_pgv_secret
   no_log: true
 
-- name: "asp_platform | store | Users"
-  vars:
-    _d: "{{ _asp_pgv_secret.resources[0].data }}"
-  ansible.builtin.set_fact:
-    _asp_pg_su: "{{ _d.POSTGRES_USER | b64decode }}"
-    _asp_pg_user: "{{ (_d.username | default(_d.POSTGRES_USER)) | b64decode }}"
-    _asp_pg_pass: "{{ (_d.password | default(_d.POSTGRES_PASSWORD)) | b64decode }}"
+- name: "asp_platform | store | DSN Secrets of an earlier install"
+  kubernetes.core.k8s_info:
+    kind: Secret
+    namespace: "{{ item }}"
+    name: asp-pg-dsn
+  loop:
+    - "{{ agentsysperf_namespace }}"
+    - "{{ agentsysperf_sandbox_namespace }}"
+  register: _asp_dsn_secrets
   no_log: true
 
+# The superuser only creates the role and the database; no AgentSysPerf Secret holds it.
+- name: "asp_platform | store | Users"
+  vars:
+    _dsns: "{{ _asp_dsn_secrets.results | map(attribute='resources') | flatten | map(attribute='data.dsn') | map('b64decode') | list }}"
+    _own: "{{ _dsns | select('match', '^postgresql://' ~ agentsysperf_store_user ~ ':') | list }}"
+  ansible.builtin.set_fact:
+    _asp_pg_su: "{{ _asp_pgv_secret.resources[0].data.POSTGRES_USER | b64decode }}"
+    _asp_pg_pass: "{{ (_own | first).split('@')[0].split(':')[2] if _own | length > 0 else '' }}"
+  no_log: true
+
+- name: "asp_platform | store | The store's role is its own"
+  ansible.builtin.assert:
+    that:
+      - agentsysperf_store_user is match('^[a-z_][a-z0-9_]*$')
+      - agentsysperf_store_user != _asp_pg_su
+    fail_msg: "agentsysperf_store_user is a role of AgentSysPerf's own (lower case, digits, _), not pgvector's {{ _asp_pg_su }}."
+    quiet: true
+
 # psql over the pod's local socket, which pgvector trusts.
+- name: "asp_platform | store | Is the role {{ agentsysperf_store_user }} there"
+  kubernetes.core.k8s_exec:
+    namespace: "{{ _asp_pgvector_ns }}"
+    pod: "{{ _asp_pgv_pods.resources[0].metadata.name }}"
+    command: >-
+      psql -U {{ _asp_pg_su }} -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='{{ agentsysperf_store_user }}'"
+  register: _asp_role_check
+  changed_when: false
+  check_mode: false
+
+# The password is made in the pgvector pod and printed once, never on a command line.
+- name: "asp_platform | store | Role {{ agentsysperf_store_user }}, with a password of its own"
+  kubernetes.core.k8s_exec:
+    namespace: "{{ _asp_pgvector_ns }}"
+    pod: "{{ _asp_pgv_pods.resources[0].metadata.name }}"
+    command: "sh -c \"echo {{ _asp_role_sh | b64encode }} | base64 -d | sh\""
+  vars:
+    _asp_role_sh: |
+      set -eu
+      pw=$(head -c 32 /dev/urandom | sha256sum | cut -c1-64)
+      psql -qX -v ON_ERROR_STOP=1 -U '{{ _asp_pg_su }}' -d postgres >/dev/null <<SQL
+      SELECT 'CREATE ROLE {{ agentsysperf_store_user }}'
+       WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{{ agentsysperf_store_user }}') \gexec
+      ALTER ROLE {{ agentsysperf_store_user }} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '$pw';
+      SQL
+      echo "$pw"
+  register: _asp_role_made
+  no_log: true
+  when: _asp_pg_pass | length == 0 or (_asp_role_check.stdout | default('') | trim) != '1'
+
 - name: "asp_platform | store | Is {{ agentsysperf_store_database }} there"
   kubernetes.core.k8s_exec:
     namespace: "{{ _asp_pgvector_ns }}"
@@ -54,7 +104,7 @@
     namespace: "{{ _asp_pgvector_ns }}"
     pod: "{{ _asp_pgv_pods.resources[0].metadata.name }}"
     command: >-
-      psql -U {{ _asp_pg_su }} -d postgres -c "CREATE DATABASE {{ agentsysperf_store_database }} OWNER {{ _asp_pg_user }}"
+      psql -U {{ _asp_pg_su }} -d postgres -c "CREATE DATABASE {{ agentsysperf_store_database }} OWNER {{ agentsysperf_store_user }}"
   register: _asp_db_create
   until: _asp_db_create.rc | default(1) == 0 or 'already exists' in (_asp_db_create.stderr | default(''))
   retries: 5
@@ -62,8 +112,30 @@
   failed_when: _asp_db_create.rc | default(1) != 0 and 'already exists' not in (_asp_db_create.stderr | default(''))
   when: (_asp_db_check.stdout | default('') | trim) != '1'
 
+- name: "asp_platform | store | {{ agentsysperf_store_user }} owns {{ agentsysperf_store_database }} and its tables"
+  kubernetes.core.k8s_exec:
+    namespace: "{{ _asp_pgvector_ns }}"
+    pod: "{{ _asp_pgv_pods.resources[0].metadata.name }}"
+    command: "sh -c \"echo {{ _asp_owner_sh | b64encode }} | base64 -d | sh\""
+  vars:
+    _asp_owner_sh: |
+      set -eu
+      psql -tAX -v ON_ERROR_STOP=1 -U '{{ _asp_pg_su }}' -d '{{ agentsysperf_store_database }}' <<'SQL'
+      SET lock_timeout = '30s';
+      SELECT 'ALTER DATABASE {{ agentsysperf_store_database }} OWNER TO {{ agentsysperf_store_user }}'
+        FROM pg_database WHERE datname = current_database() AND pg_get_userbyid(datdba) <> '{{ agentsysperf_store_user }}' \gexec
+      REVOKE CONNECT, TEMPORARY ON DATABASE {{ agentsysperf_store_database }} FROM PUBLIC;
+      SELECT format('ALTER TABLE %I.%I OWNER TO {{ agentsysperf_store_user }}', schemaname, tablename)
+        FROM pg_tables
+       WHERE schemaname NOT IN ('pg_catalog', 'information_schema') AND tableowner <> '{{ agentsysperf_store_user }}' \gexec
+      SQL
+  register: _asp_store_owner
+  changed_when: "'ALTER' in _asp_store_owner.stdout"
+
 # Keepalives: a run holds one connection idle through the whole agent phase.
 - name: "asp_platform | store | DSN Secret in both namespaces"
+  vars:
+    _pass: "{{ _asp_pg_pass if _asp_role_made is skipped else (_asp_role_made.stdout | trim) }}"
   kubernetes.core.k8s:
     state: present
     definition:
@@ -75,7 +147,7 @@
       type: Opaque
       data:
         dsn: >-
-          {{ ('postgresql://' ~ (_asp_pg_user | urlencode) ~ ':' ~ (_asp_pg_pass | urlencode)
+          {{ ('postgresql://' ~ agentsysperf_store_user ~ ':' ~ _pass
               ~ '@pgvector.' ~ _asp_pgvector_ns ~ '.svc.cluster.local:5432/' ~ agentsysperf_store_database
               ~ '?keepalives=1&keepalives_idle=300&keepalives_interval=30&keepalives_count=3') | b64encode }}
   loop:

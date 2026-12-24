@@ -43,6 +43,7 @@ agentsysperf_task_egress: "direct"
 agentsysperf_public_nameservers: []
 
 agentsysperf_store_database: "aspdb"
+agentsysperf_store_user: "asp_user"      # owns only that database; not a superuser
 
 agentsysperf_observability_enabled: "{{ observability_enabled | default(true) }}"
 
