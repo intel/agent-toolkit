@@ -103,6 +103,14 @@
 # Last, after its route has its sign-in policy: a route with no policy of its own falls
 # back to the gateway's, which accepts any inference token. Until here the route has
 # nothing behind it.
+- name: "asp_dashboard | The store's DSN"
+  kubernetes.core.k8s_info:
+    kind: Secret
+    namespace: "{{ agentsysperf_namespace }}"
+    name: asp-pg-dsn
+  register: _asp_dash_dsn
+  no_log: true
+
 - name: "asp_dashboard | Dashboard release"
   kubernetes.core.helm:
     name: "{{ agentsysperf_dashboard_release }}"
@@ -123,6 +131,9 @@
       postgresql:
         urlSecret:
           secretName: asp-pg-dsn
+      # Restarts the dashboard when its database login changes.
+      podAnnotations:
+        agentsysperf.intel.com/dsn-hash: "{{ (_asp_dash_dsn.resources | first | default({'data': {'dsn': ''}})).data.dsn | hash('sha256') }}"
       envFrom:
         - configMapRef:
             name: asp-cluster-env
