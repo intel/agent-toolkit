@@ -96,7 +96,7 @@ openshell_enabled: false
 | `hybrid_router_enabled` | `true` | Creates the `hybrid-router` virtual model. Overrides the same key in `config.inference.yaml`. [Hybrid router](hybrid-router.md) |
 | `litellm_public_paths` | `[]` | Paths published on LiteLLM’s route. Empty means all paths (admin UI and key API stay LiteLLM-authenticated) |
 | `litellm_allow_pod_network` | follows `openshell_enabled` | When OpenShell is on, LiteLLM admits API calls from the pod network. [OpenShell](../reference/openshell.md) |
-| `litellm_allowed_namespaces` | gateway, litellm, sandbox, kuberay | Namespaces LiteLLM admits on the mesh. Add your own ambient-labelled agent namespace here |
+| `litellm_allowed_namespaces` | gateway, litellm, sandbox, kuberay, model-manager | Namespaces LiteLLM admits on the mesh. Add your own ambient-labelled agent namespace here |
 | `node_preflight_enabled` | `true` | Runs `playbooks/preflight-check.yml` at the start of install (report only). [Validate](../faq-and-troubleshooting/validate.md) |
 | `redis_stack_namespace` | `redis` | Namespace for Redis Stack |
 | `redis_stack_storage_class` | `""` | PVC StorageClass. Empty uses the cluster default |
